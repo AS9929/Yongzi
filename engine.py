@@ -1,32 +1,84 @@
 """离线转换旧版中文集合及配套的 iOS 14 英文字体。"""
 
 import argparse
+import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import freetype
 from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
-from fontTools.ttLib import TTCollection, TTFont
+from fontTools.ttLib import TTCollection, TTFont, TTLibError
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
-from latin import convert_english
+from latin import DESTINATIONS, UTF8, convert_english, english_root, sources
 
-DEFAULT_TEMPLATE = (
-    Path.home() / "Library/Application Support/local.fonts.PingFangConverter/PingFangUI.ttc"
-)
+DEFAULT_TEMPLATE = Path.home() / "Library/Application Support/local.fonts.Yongzi/PingFangUI.ttc"
 WEIGHTS = ("ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy")
 TABLES = ("CFF ", "head", "hmtx", "vmtx", "hhea", "vhea")
 SAMPLE = "中华人民共和国上海银行字体转换测试"
 
 
+# 图形界面设置此变量后，每行输出一个 JSON 事件。子进程会继承同一设置。
+EVENTS = bool(os.environ.get("CONVERTER_EVENTS"))
+CHILDREN = set()
+CANCELLED = threading.Event()
+
+
+def emit(**event):
+    """向图形界面推送结构化事件，命令行下不输出。"""
+    if EVENTS:
+        print(json.dumps(event), flush=True)
+
+
 def log(message):
-    """逐行推送进度给图形界面。"""
-    print(message, flush=True)
+    if EVENTS:
+        emit(log=message)
+    else:
+        print(message, flush=True)
+
+
+def explain(error):
+    """字体库的解析错误是英文术语，换成能看懂的说明，原文留在日志里。"""
+    if isinstance(error, (TTLibError, AssertionError, KeyError, IndexError, EOFError)):
+        log(f"解析错误　{error!r}")
+        return "字体文件已损坏，或不是受支持的格式"
+    return str(error)
+
+
+def cancel(*_):
+    """结束字重子进程后退出，临时目录由上下文管理器清理。"""
+    CANCELLED.set()
+    for child in list(CHILDREN):
+        child.terminate()
+    raise SystemExit(130)
+
+
+def spawn(command):
+    if CANCELLED.is_set():
+        raise ValueError("已取消")
+    child = subprocess.Popen(command)
+    CHILDREN.add(child)
+    try:
+        if CANCELLED.is_set():
+            child.terminate()
+        if child.wait():
+            raise ValueError("转换字形时出错，详情见日志")
+    finally:
+        CHILDREN.discard(child)
+
+
+def worker_count():
+    """每个字重进程都会完整载入模板，按每 4 GB 内存一个进程控制并发。"""
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    return max(1, min(6, os.cpu_count() or 1, memory // (4 << 30)))
 
 
 def style(font):
@@ -192,26 +244,31 @@ def verify(path, weights, template):
 
 
 def unpack(path, folder):
-    """只将指定成员流式写入临时文件，忽略归档内其他路径。"""
+    """只将指定成员流式写入临时文件，忽略归档内其他路径。没有中文集合时返回 None。"""
+    if path.is_dir():
+        return None
     if path.suffix.lower() == ".ttc":
         return path
-    listing = subprocess.check_output(["/usr/bin/tar", "-tf", path], text=True)
+    listing = subprocess.check_output(["/usr/bin/tar", "-tf", path], text=True, env=UTF8)
     members = [
         line
         for line in listing.splitlines()
         if line.split("/")[-1].lower() == "pingfang.ttc" and "__MACOSX" not in line
     ]
-    if len(members) != 1:
-        raise ValueError("压缩包中应有一个 PingFang.ttc，多个版本请解压后单独选择")
+    if not members:
+        return None
+    if len(members) > 1:
+        raise ValueError("压缩包中有多个 PingFang.ttc，请解压后单独选择")
     source = folder / "source.ttc"
     with source.open("wb") as stream:
-        subprocess.run(["/usr/bin/tar", "-xOf", path, "--", members[0]], stdout=stream, check=True)
+        subprocess.run(
+            ["/usr/bin/tar", "-xOf", path, "--", members[0]], stdout=stream, check=True, env=UTF8
+        )
     return source
 
 
-def convert_chinese(path, folder, output, template):
+def convert_chinese(source, folder, output, template, step):
     """逐字重转换，校验完毕后将中文集合放入待发布目录。"""
-    source = unpack(path, folder)
     weights = select_faces(source)
     jobs = sorted(set(weights.values()))
     log(f"识别出 {len(jobs)} 套独立轮廓，正在转换")
@@ -220,7 +277,7 @@ def convert_chinese(path, folder, output, template):
         command = [sys.executable]
         if not getattr(sys, "frozen", False):
             command.append(__file__)
-        subprocess.run(
+        spawn(
             [
                 *command,
                 "--template",
@@ -230,43 +287,61 @@ def convert_chinese(path, folder, output, template):
                 str(index),
                 str(weights["regular"]),
                 str(folder / f"{index}.otf"),
-            ],
-            check=True,
+            ]
         )
 
-    with ThreadPoolExecutor(max_workers=6) as workers:
-        list(workers.map(run, jobs))
+    with ThreadPoolExecutor(max_workers=worker_count()) as workers:
+        tasks = [workers.submit(run, index) for index in jobs]
+        for done, task in enumerate(as_completed(tasks), 1):
+            task.result()
+            step(0.85 * done / len(jobs))
     log("正在封装并检查所有字形")
     result = folder / "PingFangUI.ttc"
     assemble(weights, folder, result, template)
+    step(0.92)
     verify(result, weights, template)
     final = output / "LanguageSupport"
     final.mkdir()
     result.rename(final / result.name)
+    step(1)
 
 
-def convert(path, destination, mode, template):
+def title(path):
+    """用字体包自身的名称命名结果，跳过包内固定的目录层级。"""
+    name = path.name if path.is_dir() else path.stem
+    if name.lower() in ("pingfang", "ios14"):
+        parent = path.parent
+        while parent.name in ("LanguageSupport", "中文", "英文"):
+            parent = parent.parent
+        name = parent.name
+    return name if name not in ("", ".", "..") else "PingFang"
+
+
+def convert(path, destination, mode, template, step=lambda _: None):
     """中英文共用临时目录，全套通过后再发布，重名自动编号。"""
     with tempfile.TemporaryDirectory(dir=destination, prefix=".convert-") as temp:
         folder = Path(temp)
         ready = folder / "ready"
         ready.mkdir()
+        source = unpack(path, folder) if mode != "english" else None
+        share = 0.4 if source else 1
+        count = 0
         if mode != "chinese":
-            count = convert_english(path, folder, ready, log)
+            count = convert_english(path, folder, ready, log, lambda part: step(part * share))
             if not count:
                 if mode == "english":
-                    raise ValueError("没有找到英文/iOS14 下的配套字体，请选择原始压缩包")
+                    raise ValueError("没有找到 iOS14 目录下的配套英文字体，请选择原始压缩包")
                 log("未找到 iOS 14 英文套件，仅处理中文")
-        if mode != "english":
-            convert_chinese(path, folder, ready, template)
-        name = path.stem
-        if name.lower() == "pingfang":
-            parent = path.parent
-            while parent.name in ("LanguageSupport", "中文"):
-                parent = parent.parent
-            name = parent.name or "PingFang"
-        if name in (".", ".."):
-            name = "PingFang"
+        if source:
+            start = share if count else 0
+            convert_chinese(
+                source, folder, ready, template, lambda part: step(start + part * (1 - start))
+            )
+        elif mode == "chinese" or not count:
+            raise ValueError("没有找到旧版 PingFang.ttc")
+        elif mode == "both":
+            log("没有找到旧版 PingFang.ttc，仅处理英文")
+        name = title(path)
         for number in range(1, 10000):
             output = destination / (name if number == 1 else f"{name} ({number})")
             try:
@@ -275,8 +350,46 @@ def convert(path, destination, mode, template):
                 continue
             ready.replace(output)
             log(f"已保存　{output.name}")
+            emit(saved=str(output), source=str(path))
             return
         raise ValueError("同名文件夹过多")
+
+
+def export_faces(path, weights, folder):
+    """将各字重拆成单字体文件供界面预览，数据表原样复制。"""
+    files = {}
+    for index in set(weights.values()):
+        files[index] = folder / f"face-{index}.font"
+        with TTFont(path, fontNumber=index, lazy=True, recalcTimestamp=False) as font:
+            font.save(files[index], reorderTables=None)
+    return {weight: str(files[weights[weight]]) for weight in WEIGHTS if weight in weights}
+
+
+def preview(path, folder):
+    """提取原字体，不做转换。"""
+    source = unpack(path, folder)
+    weights = export_faces(source, select_faces(source), folder) if source else {}
+    english = sources(path, folder, only="SFUI.ttf").get("SFUI.ttf")
+    if not weights and not english and not sources(path, folder):
+        raise ValueError("没有找到旧版 PingFang.ttc 或 iOS14 英文字体")
+    emit(weights=weights, english=str(english) if english else None)
+
+
+def preview_result(path, folder):
+    """从转换结果中为每个字重取一个简体条目。"""
+    weights = {}
+    chinese = path / "LanguageSupport/PingFangUI.ttc"
+    if chinese.is_file():
+        faces = {}
+        with TTCollection(chinese, lazy=True) as fonts:
+            for index, font in enumerate(fonts):
+                faces.setdefault(style(font), (font.reader.tables["CFF "].offset, index))
+        unique = {}
+        for weight, (offset, index) in faces.items():
+            weights[weight] = unique.setdefault(offset, index)
+        weights = export_faces(chinese, weights, folder)
+    english = path / "Core/SFUI.ttf"
+    emit(weights=weights, english=str(english) if english.is_file() else None)
 
 
 def discover(path):
@@ -285,6 +398,11 @@ def discover(path):
         yield path
         return
     for root, directories, files in path.walk():
+        if root.name.lower() == "ios14":
+            directories.clear()
+            if any(file.name in DESTINATIONS for file in root.glob("*/*")):
+                yield root
+            continue
         directories[:] = sorted(
             name for name in directories if not name.startswith(".") and not name.endswith(".app")
         )
@@ -295,6 +413,38 @@ def discover(path):
         for name in sorted(files):
             if not name.startswith("."):
                 yield root / name
+
+
+def collect(inputs):
+    """列出待转换的字体包。英文目录若已属于某个 PingFang.ttc，则不再单独列出。"""
+    found = {}
+    for path in inputs:
+        for item in discover(path):
+            if item.is_dir():
+                found[item.resolve()] = None
+                continue
+            archive = item.suffix.lower() in (".rar", ".zip")
+            if not (
+                archive
+                or item.name.lower() == "pingfang.ttc"
+                or (item == path and item.suffix.lower() == ".ttc")
+            ):
+                continue
+            if item != path and archive:
+                listing = subprocess.run(
+                    ["/usr/bin/tar", "-tf", item],
+                    capture_output=True,
+                    check=False,
+                    text=True,
+                    errors="replace",
+                    env=UTF8,
+                )
+                if "PingFangUI.ttc" in listing.stdout and "/iOS14/" not in listing.stdout:
+                    log(f"跳过已有新版集合的压缩包　{item.name}")
+                    continue
+            found[item.resolve()] = None
+    covered = {english_root(path) for path in found if path.suffix.lower() == ".ttc"}
+    return [path for path in found if path not in covered]
 
 
 def validate_template(path):
@@ -329,54 +479,66 @@ def main():
         "--template", type=Path, default=DEFAULT_TEMPLATE, help="自备的 CFF PingFangUI.ttc"
     )
     parser.add_argument("--mode", choices=("both", "chinese", "english"), default="both")
+    parser.add_argument("--preview", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--preview-result", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("inputs", nargs="*", type=Path)
     args = parser.parse_args()
     if args.face:
         source, index, regular, output = args.face
         build_face(source, int(index), int(regular), output, args.template)
         return 0
+    if args.preview or args.preview_result:
+        return run_preview(args)
     if not args.output or not args.inputs:
         parser.error("请指定 --output 和至少一个输入")
+    signal.signal(signal.SIGTERM, cancel)
     if args.mode != "english":
         try:
             validate_template(args.template)
         except Exception as error:  # noqa: BLE001  将不同的字体解析错误统一报告给界面。
-            log(f"模板检查失败　{error}")
+            reason = explain(error)
+            log(f"模板检查失败　{reason}")
+            emit(failed="中文模板", reason=reason)
             return 1
-    sources = {}
-    for path in args.inputs:
-        for item in discover(path):
-            if item.is_file() and (
-                item.suffix.lower() in (".rar", ".zip")
-                or item.name.lower() == "pingfang.ttc"
-                or (item == path and item.suffix.lower() == ".ttc")
-            ):
-                if item != path and item.suffix.lower() in (".rar", ".zip"):
-                    listing = subprocess.run(
-                        ["/usr/bin/tar", "-tf", item],
-                        capture_output=True,
-                        check=False,
-                        text=True,
-                        errors="replace",
-                    )
-                    if "PingFangUI.ttc" in listing.stdout and "/iOS14/" not in listing.stdout:
-                        log(f"跳过已有新版集合的压缩包　{item.name}")
-                        continue
-                sources[item.resolve()] = None
-    if not sources:
-        log("没有找到 RAR、ZIP 或旧版 PingFang.ttc")
+    packs = collect(args.inputs)
+    if not packs:
+        log("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 英文目录")
         return 1
     args.output.mkdir(parents=True, exist_ok=True)
     failed = 0
-    for number, path in enumerate(sources, 1):
-        log(f"[{number}/{len(sources)}] {path.name}")
+    for number, path in enumerate(packs):
+        log(f"[{number + 1}/{len(packs)}] {title(path)}")
+
+        def step(part, number=number):
+            emit(progress=(number + part) / len(packs))
+
         try:
-            convert(path, args.output, args.mode, args.template)
+            convert(path, args.output, args.mode, args.template, step)
         except Exception as error:  # noqa: BLE001  单个损坏字体不应终止整批任务。
             failed += 1
-            log(f"失败　{path.name}　{error}")
-    log(f"成功 {len(sources) - failed} 套，失败 {failed} 套")
+            reason = explain(error)
+            log(f"失败　{title(path)}　{reason}")
+            emit(failed=title(path), reason=reason)
+        step(1)
+    log(f"成功 {len(packs) - failed} 套，失败 {failed} 套")
     return int(bool(failed))
+
+
+def run_preview(args):
+    """界面先取得字体包列表和第一套预览，切换时再单独请求其他套。"""
+    try:
+        if args.preview_result:
+            preview_result(args.inputs[0], args.preview_result)
+            return 0
+        packs = collect(args.inputs)
+        emit(packs=[{"name": title(path), "path": str(path)} for path in packs])
+        if not packs:
+            raise ValueError("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 英文目录")
+        preview(packs[0], args.preview)
+    except Exception as error:  # noqa: BLE001  预览失败的原因交给界面显示。
+        emit(failed="预览", reason=explain(error))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
