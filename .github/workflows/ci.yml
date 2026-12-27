@@ -33,11 +33,17 @@ jobs:
         working-directory: Engine
         run: ../.venv/bin/python -m unittest discover -s tests
       - name: 检查 Swift 代码格式
-        run: swift format lint --strict Yongzi/*.swift Scripts/make-icon.swift
+        run: swift format lint --strict Yongzi/*.swift Scripts/make-icon.swift iOS/App/*.swift iOS/Sources/*/*.swift
+      - name: 核对 Swift 引擎和 Python 引擎的结果一致
+        run: bash Scripts/check-ios-engine.sh
       - name: 构建应用和 DMG
         run: bash Scripts/package.sh
+      - name: 构建 iOS 版
+        run: bash Scripts/package-ios.sh
       - uses: actions/upload-artifact@v7
         with:
           name: Yongzi
-          path: dist/Yongzi.dmg
+          path: |
+            dist/Yongzi.dmg
+            dist/Yongzi-iOS.ipa
           if-no-files-found: error
