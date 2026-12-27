@@ -42,11 +42,9 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let weights = NSStackView()
     private let status = label("", color: .secondaryLabelColor)
     private let mode = NSPopUpButton()
-    private let templateField = label("")
     private let outputField = label("")
     private lazy var change = button("更换…", #selector(pick))
     private lazy var logLink = button("查看日志", #selector(showLog))
-    private lazy var templateButton = button("选择…", #selector(pickTemplate))
     private lazy var outputButton = button("更改…", #selector(changeFolder))
     private lazy var revealButton = button("在访达中显示", #selector(reveal))
     private lazy var cancelButton = button("取消", #selector(cancel))
@@ -70,8 +68,6 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var problem = false
     private var hovering = false
     private var task: EngineTask?
-    private var templateTask: EngineTask?
-    private var templateProblem: String?
     private var previewTask: EngineTask?
     private var previewToken = 0
     private var scratchCount = 0
@@ -81,13 +77,6 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.url(forKey: "OutputFolder")
         ?? FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Desktop/字体/iOS27 转换结果")
-    // 改名前的版本把模板位置记在旧的应用标识下，沿用它，不必重新选择。
-    private var template =
-        UserDefaults.standard.url(forKey: "ChineseTemplate")
-        ?? UserDefaults(suiteName: "local.fonts.PingFangConverter")?.url(forKey: "ChineseTemplate")
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-            "Library/Application Support/local.fonts.Yongzi/PingFangUI.ttc")
-
     private func button(_ title: String, _ action: Selector) -> NSButton {
         NSButton(title: title, target: self, action: action)
     }
@@ -112,7 +101,6 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.refresh()
         }
         refresh()
-        checkTemplate()
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -237,12 +225,11 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mode.toolTip = "数英包括数字、英文字母和常用标点"
         mode.target = self
         mode.action = #selector(refresh)
-        let names = ["转换", "模板", "存到"].map { label($0, color: .secondaryLabelColor) }
+        let names = ["转换", "存到"].map { label($0, color: .secondaryLabelColor) }
         mode.setAccessibilityLabel("转换")
         let grid = NSGridView(views: [
             [names[0], mode],
-            [names[1], templateField, templateButton],
-            [names[2], outputField, outputButton],
+            [names[1], outputField, outputButton],
         ])
         grid.rowAlignment = .firstBaseline
         grid.rowSpacing = 12
@@ -250,9 +237,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 1).xPlacement = .fill
         grid.cell(for: mode)?.xPlacement = .leading
-        for field in [templateField, outputField] {
-            field.setContentHuggingPriority(.init(1), for: .horizontal)
-        }
+        outputField.setContentHuggingPriority(.init(1), for: .horizontal)
         pin(
             grid, in: form,
             [
@@ -373,21 +358,13 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             control.chosen = control.key == weight
         }
 
-        let chinese = mode.indexOfSelectedItem != 2
-        let hasTemplate = FileManager.default.isReadableFile(atPath: template.path)
-        let usable = hasTemplate && templateProblem == nil
-        templateField.stringValue =
-            !chinese ? "仅数英无需中文模板" : hasTemplate ? template.lastPathComponent : "未选择"
-        templateField.textColor = chinese && hasTemplate ? .labelColor : .secondaryLabelColor
-        templateField.toolTip = chinese ? template.path : nil
-        templateButton.isEnabled = chinese && !busy
         outputField.stringValue = (output.path as NSString).abbreviatingWithTildeInPath
         outputField.toolTip = output.path
         outputButton.isEnabled = !busy
         mode.isEnabled = !busy
         let loaded = stage == .ready || stage == .done
         convertButton.isHidden = busy
-        convertButton.isEnabled = loaded && (!chinese || usable)
+        convertButton.isEnabled = loaded
         cancelButton.isHidden = !busy
         revealButton.isHidden = busy || saved.isEmpty
 
@@ -400,11 +377,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 packs.count > 1 ? "第 \(min(finished + 1, packs.count)) 套，共 \(packs.count) 套　" : ""
             text = "正在转换　\(place)\(Int(progress * 100))%"
         case .ready:
-            if chinese && !hasTemplate {
-                text = "转换中文需要自备的 232 项 CFF 格式 PingFangUI.ttc，请先选择模板。"
-            } else if chinese, let templateProblem {
-                text = "这个模板不能用，\(templateProblem)。请换一个，或改为仅数英。"
-            } else if let reason = current.flatMap({ unreadable[$0] }) {
+            if let reason = current.flatMap({ unreadable[$0] }) {
                 text = reason
             } else if text.isEmpty, let faces {
                 let english = faces.english == nil ? "没有配套数英" : "含配套数英"
@@ -549,7 +522,6 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         task = EngineTask(
             [
                 "--output", output.path, "--mode", Self.modes[mode.indexOfSelectedItem],
-                "--template", template.path,
             ] + inputs.map(\.path),
             event: { [weak self] event in
                 guard let self, self.stage == .converting else { return }
@@ -617,36 +589,6 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// 只记住模板的位置，不复制文件，也不写进应用包。
-    @objc private func pickTemplate() {
-        let panel = NSOpenPanel()
-        panel.message = "选择自备的 232 项 CFF 格式 PingFangUI.ttc"
-        panel.allowedContentTypes = [UTType(filenameExtension: "ttc") ?? .data]
-        if panel.runModal() == .OK, let url = panel.url {
-            template = url
-            UserDefaults.standard.set(url, forKey: "ChineseTemplate")
-            checkTemplate()
-        }
-    }
-
-    /// 选好模板就让引擎检查，不合要求的当场说明，不必等到转换失败。
-    private func checkTemplate() {
-        templateTask?.cancel()
-        templateProblem = nil
-        refresh()
-        guard FileManager.default.isReadableFile(atPath: template.path) else { return }
-        let path = template.path
-        var reason: String?
-        templateTask = EngineTask(
-            ["--check-template", "--template", path],
-            event: { reason = $0.reason ?? reason },
-            finish: { [weak self] succeeded in
-                guard let self, self.template.path == path else { return }
-                self.templateProblem = succeeded ? nil : reason ?? "无法读取"
-                self.refresh()
-            })
-    }
-
     @objc private func changeFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -683,9 +625,9 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             string: """
                 开发者 \(developer)
 
-                把旧版中文集合和配套的数英字体转换成 iOS 27 的字体文件。只在本机读写，不上传字体，也不修改设备。
+                把旧版中文集合和配套的数英字体转换成 iOS 27 的字体文件。只使用原包字形，不补字、不上传、不修改设备。
 
-                字体、模板和转换结果不在源码的 MIT 许可范围内，请确认你有权使用它们。本工具与 Apple 和 lara-f2 无隶属关系。
+                字体和转换结果不在源码的 MIT 许可范围内，请确认你有权使用它们。本工具与 Apple 和 lara-f2 无隶属关系。
                 """,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor,
@@ -703,7 +645,6 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         task?.cancel()
         previewTask?.cancel()
-        templateTask?.cancel()
         try? FileManager.default.removeItem(at: scratch)
     }
 }

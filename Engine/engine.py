@@ -7,29 +7,15 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-import freetype
-from fontTools.pens.reverseContourPen import ReverseContourPen
-from fontTools.pens.t2CharStringPen import T2CharStringPen
-from fontTools.pens.transformPen import TransformPen
-from fontTools.ttLib import TTCollection, TTFont, TTLibError
-from fontTools.ttLib.tables.DefaultTable import DefaultTable
+from fontTools.ttLib import TTFont, TTLibError
 
+from collection import WEIGHTS, convert_chinese, select_faces
 from latin import DESTINATIONS, UTF8, convert_english, english_root, sources
 
-DEFAULT_TEMPLATE = Path.home() / "Library/Application Support/local.fonts.Yongzi/PingFangUI.ttc"
-WEIGHTS = ("ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy")
-TABLES = ("CFF ", "head", "hmtx", "vmtx", "hhea", "vhea")
-SAMPLE = "中华人民共和国上海银行字体转换测试"
-
-
-# 图形界面设置此变量后，每行输出一个 JSON 事件。子进程会继承同一设置。
+# 图形界面设置此变量后，每行输出一个 JSON 事件。
 EVENTS = bool(os.environ.get("CONVERTER_EVENTS"))
-CHILDREN = set()
-CANCELLED = threading.Event()
 
 
 def emit(**event):
@@ -54,193 +40,8 @@ def explain(error):
 
 
 def cancel(*_):
-    """结束字重子进程后退出，临时目录由上下文管理器清理。"""
-    CANCELLED.set()
-    for child in list(CHILDREN):
-        child.terminate()
+    """退出时由临时目录上下文清理未发布的文件。"""
     raise SystemExit(130)
-
-
-def spawn(command):
-    if CANCELLED.is_set():
-        raise ValueError("已取消")
-    child = subprocess.Popen(command)
-    CHILDREN.add(child)
-    try:
-        if CANCELLED.is_set():
-            child.terminate()
-        if child.wait():
-            raise ValueError("转换字形时出错，详情见日志")
-    finally:
-        CHILDREN.discard(child)
-
-
-def worker_count():
-    """每个字重进程都会完整载入模板，按每 4 GB 内存一个进程控制并发。"""
-    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    return max(1, min(6, os.cpu_count() or 1, memory // (4 << 30)))
-
-
-def style(font):
-    return font["name"].getDebugName(6).rsplit("-", 1)[-1].lower()
-
-
-def select_faces(path):
-    """仅用具备完整常用中文的 SC 子字体，按共享数据表去重。"""
-    candidates = {}
-    with TTCollection(path, lazy=True) as fonts:
-        for index, font in enumerate(fonts):
-            name = font["name"].getDebugName(6) or ""
-            if not name.lstrip(".").startswith("PingFangSC-") or "glyf" not in font:
-                continue
-            weight = style(font)
-            if weight not in WEIGHTS or weight in candidates:
-                continue
-            cmap = font.getBestCmap() or {}
-            if len(cmap) >= 3000 and all(ord(char) in cmap for char in SAMPLE):
-                key = tuple(
-                    font.reader.tables[tag].offset
-                    for tag in ("glyf", "loca", "hmtx", "cmap", "head")
-                )
-                candidates[weight] = (key, index)
-    if not candidates:
-        raise ValueError("未找到可用的旧版 TrueType PingFangSC 中文字体")
-    unique = {}
-    result = {}
-    for position, weight in enumerate(WEIGHTS):
-        nearest = min(candidates, key=lambda item: abs(WEIGHTS.index(item) - position))
-        key, index = candidates[nearest]
-        result[weight] = unique.setdefault(key, index)
-    result["default"] = result["regular"]
-    return result
-
-
-def substitutes(target, mapping):
-    """地区替代字形没有独立编码，保持它们与基础字形一致。"""
-    layout = target["GSUB"].table
-    encoded = set(target.getBestCmap().values())
-    for record in layout.FeatureList.FeatureRecord:
-        if record.FeatureTag != "locl":
-            continue
-        for index in record.Feature.LookupListIndex:
-            for sub in layout.LookupList.Lookup[index].SubTable:
-                for base, variant in getattr(sub, "ExtSubTable", sub).mapping.items():
-                    if base in mapping and variant not in encoded:
-                        mapping.setdefault(variant, mapping[base])
-
-
-def outline(source, glyphs, name, top):
-    """转换坐标系、方向和曲线。空轮廓或远离字框的损坏字形交给调用方回退。"""
-    scale = 1000 / source["head"].unitsPerEm
-    advance = round(source["hmtx"][name][0] * scale)
-    private = top.FDArray[0].Private
-    width = None if advance == private.defaultWidthX else advance - private.nominalWidthX
-    pen = T2CharStringPen(width, None)
-    # 复合字由 ReverseContourPen 转发，需在缩放前展开。
-    from fontTools.pens.recordingPen import DecomposingRecordingPen
-
-    recording = DecomposingRecordingPen(glyphs)
-    glyphs[name].draw(recording)
-    recording.replay(ReverseContourPen(TransformPen(pen, (scale, 0, 0, scale, 0, 0))))
-    char = pen.getCharString(private, top.GlobalSubrs)
-    bounds = char.calcBounds(None)
-    if not bounds or max(map(abs, bounds)) > 3000:
-        return None
-    char.compile()
-    return char, advance, tuple(round(value) for value in bounds)
-
-
-def build_face(path, index, regular, output, template):
-    """每个进程独占模板，避免并行修改共享 CFF 索引。"""
-    source = TTFont(path, fontNumber=index)
-    target = TTFont(template, fontNumber=0, recalcTimestamp=False, recalcBBoxes=False)
-    top = target["CFF "].cff.topDictIndex[0]
-    old = source.getBestCmap()
-    new = target.getBestCmap()
-    mapping = {}
-    for code in sorted(new.keys() & old.keys()):
-        if code not in (0, 127, 32, 160, 0x3000):
-            mapping.setdefault(new[code], code)
-    substitutes(target, mapping)
-    glyphs = source.getGlyphSet()
-    fallback = None
-    cache = {}
-    replaced = set()
-    xmin, ymin, xmax, ymax = top.FontBBox
-    vertical = target["vmtx"].metrics
-    for name, code in mapping.items():
-        if code not in cache:
-            item = outline(source, glyphs, old[code], top)
-            if not item and index != regular:
-                if fallback is None:
-                    fallback = TTFont(path, fontNumber=regular)
-                    alt_glyphs = fallback.getGlyphSet()
-                    alt_map = fallback.getBestCmap()
-                if code in alt_map:
-                    item = outline(fallback, alt_glyphs, alt_map[code], top)
-                    if item:
-                        replaced.add(code)
-            cache[code] = item
-        if not cache[code]:
-            continue
-        char, advance, (left, bottom, right, upper) = cache[code]
-        top.CharStrings[name] = char
-        target["hmtx"][name] = (advance, left)
-        vertical[name] = (vertical[name][0], target["VORG"][name] - upper)
-        xmin, ymin = min(xmin, left), min(ymin, bottom)
-        xmax, ymax = max(xmax, right), max(ymax, upper)
-    top.FontBBox = [xmin, ymin, xmax, ymax]
-    head = target["head"]
-    head.xMin, head.yMin, head.xMax, head.yMax = top.FontBBox
-    for tag in ("hhea", "vhea"):
-        target[tag].recalc(target)
-    target.save(output)
-    missing = len(new.keys() - old.keys()) + sum(item is None for item in cache.values())
-    log(f"{style(source)} 完成，模板补字 {missing}，常规体补字 {len(replaced)}")
-
-
-def assemble(weights, folder, result, template):
-    """替换轮廓及度量，保持 232 个名称、地区、排版表和目录顺序。"""
-    shared = {}
-    for index in set(weights.values()):
-        with TTFont(folder / f"{index}.otf", lazy=True) as single:
-            shared[index] = {}
-            for tag in TABLES:
-                table = DefaultTable(tag)
-                table.data = single.getTableData(tag)
-                shared[index][tag] = table
-    with TTCollection(template, lazy=True) as fonts:
-        for font in fonts:
-            index = weights[style(font)]
-            del font.tables["name"]
-            font.recalcTimestamp = False
-            font.recalcBBoxes = False
-            for tag, table in shared[index].items():
-                font[tag] = table
-        fonts.save(result)
-
-
-def verify(path, weights, template):
-    """核对名称、字重映射，并让 FreeType 逐个解析不同轮廓集。"""
-    checked = {}
-    with TTCollection(template, lazy=True) as reference, TTCollection(path, lazy=True) as fonts:
-        for index, (original, font) in enumerate(zip(reference, fonts, strict=True)):
-            if original.getTableData("name") != font.getTableData("name"):
-                raise ValueError("集合名称校验失败")
-            key = weights[style(original)]
-            offset = font.reader.tables["CFF "].offset
-            if key in checked:
-                if checked[key] != offset:
-                    raise ValueError("共享字重校验失败")
-                continue
-            checked[key] = offset
-            face = freetype.Face(str(path), index)
-            for gid in range(face.num_glyphs):
-                face.load_glyph(gid, freetype.FT_LOAD_NO_SCALE)
-            for char in SAMPLE:
-                face.load_char(char, freetype.FT_LOAD_NO_SCALE)
-                if not face.glyph.outline.n_points:
-                    raise ValueError(f"字形为空 {char}")
 
 
 def unpack(path, folder):
@@ -267,45 +68,6 @@ def unpack(path, folder):
     return source
 
 
-def convert_chinese(source, folder, output, template, step):
-    """逐字重转换，校验完毕后将中文集合放入待发布目录。"""
-    weights = select_faces(source)
-    jobs = sorted(set(weights.values()))
-    log(f"识别出 {len(jobs)} 套独立轮廓，正在转换")
-
-    def run(index):
-        command = [sys.executable]
-        if not getattr(sys, "frozen", False):
-            command.append(__file__)
-        spawn(
-            [
-                *command,
-                "--template",
-                str(template),
-                "--face",
-                str(source),
-                str(index),
-                str(weights["regular"]),
-                str(folder / f"{index}.otf"),
-            ]
-        )
-
-    with ThreadPoolExecutor(max_workers=worker_count()) as workers:
-        tasks = [workers.submit(run, index) for index in jobs]
-        for done, task in enumerate(as_completed(tasks), 1):
-            task.result()
-            step(0.85 * done / len(jobs))
-    log("正在封装并检查所有字形")
-    result = folder / "PingFangUI.ttc"
-    assemble(weights, folder, result, template)
-    step(0.92)
-    verify(result, weights, template)
-    final = output / "LanguageSupport"
-    final.mkdir()
-    result.rename(final / result.name)
-    step(1)
-
-
 def title(path):
     """用字体包自身的名称命名结果，跳过包内固定的目录层级。"""
     name = path.name if path.is_dir() else path.stem
@@ -317,7 +79,7 @@ def title(path):
     return name if name not in ("", ".", "..") else "PingFang"
 
 
-def convert(path, destination, mode, template, step=lambda _: None):
+def convert(path, destination, mode, step=lambda _: None):
     """中文和数英共用临时目录，全套通过后再发布，重名自动编号。"""
     with tempfile.TemporaryDirectory(dir=destination, prefix=".convert-") as temp:
         folder = Path(temp)
@@ -334,9 +96,7 @@ def convert(path, destination, mode, template, step=lambda _: None):
                 log("未找到 iOS 14 数英套件，仅处理中文")
         if source:
             start = share if count else 0
-            convert_chinese(
-                source, folder, ready, template, lambda part: step(start + part * (1 - start))
-            )
+            convert_chinese(source, ready, log, lambda part: step(start + part * (1 - start)))
         elif mode == "chinese" or not count:
             raise ValueError("没有找到旧版 PingFang.ttc")
         elif mode == "both":
@@ -380,14 +140,7 @@ def preview_result(path, folder):
     weights = {}
     chinese = path / "LanguageSupport/PingFangUI.ttc"
     if chinese.is_file():
-        faces = {}
-        with TTCollection(chinese, lazy=True) as fonts:
-            for index, font in enumerate(fonts):
-                faces.setdefault(style(font), (font.reader.tables["CFF "].offset, index))
-        unique = {}
-        for weight, (offset, index) in faces.items():
-            weights[weight] = unique.setdefault(offset, index)
-        weights = export_faces(chinese, weights, folder)
+        weights = export_faces(chinese, select_faces(chinese), folder)
     english = path / "Core/SFUI.ttf"
     emit(weights=weights, english=str(english) if english.is_file() else None)
 
@@ -447,70 +200,19 @@ def collect(inputs):
     return [path for path in found if path not in covered]
 
 
-def validate_template(path):
-    """只支持共享同一套 CFF 轮廓和字符映射的模板，避免把不同编号的表拼接。"""
-    if not path.is_file():
-        raise ValueError("请选择自备的 PingFangUI.ttc 中文模板")
-    with TTCollection(path, lazy=True) as fonts:
-        if len(fonts) != 232:
-            raise ValueError(f"中文模板需要包含 232 个字体条目，这个文件有 {len(fonts)} 个")
-        first = fonts[0]
-        required = {*TABLES, "VORG", "GSUB", "cmap"}
-        if not required.issubset(first.keys()) or first["head"].unitsPerEm != 1000:
-            raise ValueError("请选择 1000 UPM 的 CFF 中文模板，暂不支持 TrueType 模板")
-        top = first["CFF "].cff.topDictIndex[0]
-        if len(getattr(top, "FDArray", [])) != 1:
-            raise ValueError("中文模板需要单一 CFF 字体字典")
-        for font in fonts:
-            if style(font) not in (*WEIGHTS, "default"):
-                raise ValueError("模板包含未支持的字重")
-            if any(
-                font.reader.tables[tag].offset != first.reader.tables[tag].offset
-                for tag in ("CFF ", "cmap")
-            ):
-                raise ValueError("请选择所有字重共用同一套轮廓和字符映射的模板")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--face", nargs=4, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path)
-    parser.add_argument(
-        "--template", type=Path, default=DEFAULT_TEMPLATE, help="自备的 CFF PingFangUI.ttc"
-    )
     parser.add_argument("--mode", choices=("both", "chinese", "english"), default="both")
-    parser.add_argument("--check-template", action="store_true", help="只检查中文模板是否可用")
     parser.add_argument("--preview", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--preview-result", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("inputs", nargs="*", type=Path)
     args = parser.parse_args()
-    if args.face:
-        source, index, regular, output = args.face
-        build_face(source, int(index), int(regular), output, args.template)
-        return 0
     if args.preview or args.preview_result:
         return run_preview(args)
-    if args.check_template:
-        try:
-            validate_template(args.template)
-        except Exception as error:  # noqa: BLE001  将不同的字体解析错误统一报告给界面。
-            reason = explain(error)
-            log(f"模板不能使用　{reason}")
-            emit(failed="中文模板", reason=reason)
-            return 1
-        log("模板可以使用")
-        return 0
     if not args.output or not args.inputs:
         parser.error("请指定 --output 和至少一个输入")
     signal.signal(signal.SIGTERM, cancel)
-    if args.mode != "english":
-        try:
-            validate_template(args.template)
-        except Exception as error:  # noqa: BLE001  将不同的字体解析错误统一报告给界面。
-            reason = explain(error)
-            log(f"模板检查失败　{reason}")
-            emit(failed="中文模板", reason=reason)
-            return 1
     packs = collect(args.inputs)
     if not packs:
         log("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 数英目录")
@@ -524,7 +226,7 @@ def main():
             emit(progress=(number + part) / len(packs))
 
         try:
-            convert(path, args.output, args.mode, args.template, step)
+            convert(path, args.output, args.mode, step)
         except Exception as error:  # noqa: BLE001  单个损坏字体不应终止整批任务。
             failed += 1
             reason = explain(error)

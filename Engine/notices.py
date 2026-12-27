@@ -10,7 +10,7 @@ def generate(destination):
     """将依赖的许可原文写到应用资源内，缺失时中止构建。"""
     sections = [
         "第三方软件声明",
-        "以下许可仅适用于所列组件。源字体、模板和输出字体的权利归各自权利人。",
+        "以下许可仅适用于所列组件。源字体和输出字体的权利归各自权利人。",
         (
             "Portions of this software are copyright © 2023 The FreeType Project "
             "(www.freetype.org). All rights reserved."
