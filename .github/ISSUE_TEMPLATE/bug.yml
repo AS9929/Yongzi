@@ -4,13 +4,13 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: 请不要上传字体文件或模板。日志里可能有本机的文件名和路径，粘贴前请检查。
+      value: 请不要上传字体文件。日志里可能有本机的文件名和路径，粘贴前请检查。
   - type: input
     id: version
     attributes:
       label: 永字的版本
       description: 在「永字 › 关于永字」里查看
-      placeholder: "2.1"
+      placeholder: "2.2"
     validations:
       required: true
   - type: input
@@ -25,9 +25,9 @@ body:
     attributes:
       label: 转换的内容
       options:
-        - 中文和英文
+        - 中文和数英
         - 仅中文
-        - 仅英文
+        - 仅数英
         - 和转换无关
     validations:
       required: true

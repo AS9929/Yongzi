@@ -6,7 +6,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -15,7 +14,7 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTCollection, TTFont
 
 import fonts
-from engine import collect, discover, title, validate_template
+from engine import collect, discover, title
 from latin import add_compatibility_paths, sources
 
 ENGINE = Path(__file__).parent.parent / "engine.py"
@@ -26,10 +25,6 @@ class ConversionTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-
-    def test_missing_template(self):
-        with self.assertRaisesRegex(ValueError, "PingFangUI"):
-            validate_template(self.root / "missing.ttc")
 
     def test_skip_existing_output_and_application(self):
         for folder in ("App.app", "ready", ".hidden", "input"):
@@ -86,9 +81,6 @@ class EndToEndTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.root = Path(directory.name)
-        cls.template = cls.root / "PingFangUI.ttc"
-        # 模板比来源多一个字，应保留模板自己的字形。
-        fonts.template(cls.template, [*fonts.CODES, 0x9FA5])
         cls.pack = cls.root / "测试字体.zip"
         legacy = cls.root / "legacy.ttc"
         fonts.legacy(legacy, {"Light": 300, "Regular": 500, "Semibold": 700})
@@ -97,7 +89,7 @@ class EndToEndTests(unittest.TestCase):
 
     def command(self, *arguments):
         return subprocess.Popen(
-            [sys.executable, ENGINE, "--template", self.template, *arguments],
+            [sys.executable, ENGINE, *arguments],
             env={**os.environ, "CONVERTER_EVENTS": "1"},
             stdout=subprocess.PIPE,
             text=True,
@@ -128,7 +120,8 @@ class EndToEndTests(unittest.TestCase):
                 weight = face["name"].getDebugName(6).rsplit("-")[-1]
                 if weight in expected:
                     self.assertEqual(self.height(face, "中"), expected[weight], weight)
-                    self.assertEqual(self.height(face, "\u9fa5"), 100)
+                    self.assertNotIn(0x9FA5, face.getBestCmap())
+                    self.assertEqual(set(face.getBestCmap()), set(fonts.CODES))
 
         for option, source in (("--preview", self.pack), ("--preview-result", result)):
             folder = self.root / option
@@ -147,7 +140,6 @@ class EndToEndTests(unittest.TestCase):
         for line in process.stdout:
             if "识别出" in json.loads(line).get("log", ""):
                 break
-        time.sleep(0.3)
         process.send_signal(signal.SIGTERM)
         process.communicate(timeout=30)
         self.assertEqual(process.returncode, 130)
@@ -160,18 +152,36 @@ class EndToEndTests(unittest.TestCase):
         code, events = self.run_engine("--output", self.root / "damaged", broken)
         self.assertEqual(code, 1)
         self.assertIn("已损坏", events["reason"][0])
-        code, events = self.run_engine("--template", broken, "--output", self.root, self.pack)
-        self.assertEqual((code, events["failed"]), (1, ["中文模板"]))
-        self.assertIn("已损坏", events["reason"][0])
 
-    def test_check_template(self):
-        code, events = self.run_engine("--check-template")
-        self.assertEqual((code, events.get("failed")), (0, None))
-        small = self.root / "small.ttc"
-        fonts.template(small, fonts.CODES[:200], count=32)
-        code, events = self.run_engine("--check-template", "--template", small)
-        self.assertEqual(code, 1)
-        self.assertIn("这个文件有 32 个", events["reason"][0])
+    def test_latin_only_without_template(self):
+        source = self.root / "numeric/iOS14/CoreUI/SFUI.ttf"
+        source.parent.mkdir(parents=True)
+        with TTFont(self.root / "legacy.ttc", fontNumber=0) as face:
+            face.save(source)
+        code, events = self.run_engine("--output", self.root / "numeric-result", source.parents[1])
+        self.assertEqual(code, 0, events)
+        output = Path(events["saved"][0])
+        self.assertEqual((output / "Core/SFUI.ttf").read_bytes(), source.read_bytes())
+        self.assertFalse((output / "LanguageSupport").exists())
+
+    def test_no_cross_weight_fallback(self):
+        collection = TTCollection(self.root / "legacy.ttc")
+        for table in collection[0]["cmap"].tables:
+            table.cmap.pop(ord("中"), None)
+        partial = self.root / "partial.ttc"
+        collection.save(partial)
+        code, events = self.run_engine("--output", self.root / "result", partial)
+        self.assertEqual(code, 0, events)
+        with TTCollection(
+            Path(events["saved"][0]) / "LanguageSupport/PingFangUI.ttc", lazy=True
+        ) as result:
+            self.assertNotIn(ord("中"), result[3].getBestCmap())
+            self.assertIn(ord("中"), result[0].getBestCmap())
+            self.assertEqual(len({face["name"].getDebugName(6) for face in result}), 232)
+            # 保存后的映射才是本次输入，内存中的 reader 仍指向修改前的集合。
+            with TTFont(partial, fontNumber=0) as source:
+                for tag in ("glyf", "loca", "cmap", "hmtx"):
+                    self.assertEqual(result[3].reader[tag], source.reader[tag])
 
     def test_failure_reports_reason(self):
         code, events = self.run_engine(
@@ -180,6 +190,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(events["failed"], ["测试字体"])
         self.assertIn("iOS14", events["reason"][0])
+        self.assertIn("数英", events["reason"][0])
 
     @staticmethod
     def height(face, char):
