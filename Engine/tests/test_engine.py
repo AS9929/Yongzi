@@ -164,6 +164,15 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual((code, events["failed"]), (1, ["中文模板"]))
         self.assertIn("已损坏", events["reason"][0])
 
+    def test_check_template(self):
+        code, events = self.run_engine("--check-template")
+        self.assertEqual((code, events.get("failed")), (0, None))
+        small = self.root / "small.ttc"
+        fonts.template(small, fonts.CODES[:200], count=32)
+        code, events = self.run_engine("--check-template", "--template", small)
+        self.assertEqual(code, 1)
+        self.assertIn("这个文件有 32 个", events["reason"][0])
+
     def test_failure_reports_reason(self):
         code, events = self.run_engine(
             "--mode", "english", "--output", self.root / "failure", self.pack

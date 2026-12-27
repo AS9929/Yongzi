@@ -1,0 +1,46 @@
+name: 报告问题
+description: 转换失败、结果不对，或者应用本身出了问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请不要上传字体文件或模板。日志里可能有本机的文件名和路径，粘贴前请检查。
+  - type: input
+    id: version
+    attributes:
+      label: 永字的版本
+      description: 在「永字 › 关于永字」里查看
+      placeholder: "2.1"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: macOS 版本和 Mac 型号
+      placeholder: macOS 15.2，MacBook Air M2
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 转换的内容
+      options:
+        - 中文和英文
+        - 仅中文
+        - 仅英文
+        - 和转换无关
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么，期望看到什么，实际看到什么
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 转换日志
+      description: 在「窗口 › 转换日志」里全选复制
+      render: text
