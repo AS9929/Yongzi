@@ -6,7 +6,14 @@ import Foundation
 
 enum Archive {
     /// choose 看到每个文件的路径，返回它要写到哪里，返回 nil 表示跳过。
-    static func extract(_ url: URL, choose: ([String]) throws -> URL?) throws {
+    /// progress 收到 0 到 1 之间的进度，按已经读过的压缩包字节数估算。
+    static func extract(
+        _ url: URL, progress: (Double) -> Void = { _ in }, choose: ([String]) throws -> URL?
+    ) throws {
+        let total = Double((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        func report(_ archive: OpaquePointer) {
+            if total > 0 { progress(min(Double(archive_filter_bytes(archive, -1)) / total, 1)) }
+        }
         guard let archive = archive_read_new() else { throw ConvertError("无法读取压缩包") }
         defer { archive_read_free(archive) }
         archive_read_support_filter_all(archive)
@@ -21,6 +28,7 @@ enum Archive {
         while true {
             let status = archive_read_next_header(archive, &entry)
             if status == 1 { break }
+            report(archive)
             // -10 和 -20 是可以继续的警告，更小的值表示压缩包读不下去了。
             guard status >= -20, let entry else { throw ConvertError(failure(archive, url)) }
             guard archive_entry_filetype(entry) == S_IFREG else { continue }

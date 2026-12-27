@@ -1,12 +1,11 @@
 // Copyright © 2026 Max
 // 主界面：样张、待转换的字体包和转换按钮。
 import SwiftUI
-import UniformTypeIdentifiers
 import YongziCore
 
 struct SpecimenScreen: View {
     @EnvironmentObject private var model: Model
-    @State private var picking = false
+    @State private var picker = DocumentPicker()
 
     private var item: Item? { model.selected }
     private var loaded: Bool { item?.pack != nil }
@@ -29,6 +28,9 @@ struct SpecimenScreen: View {
                 .disabled(model.running)
                 .padding(.bottom, 14)
             }
+            if let item, item.stage == .reading {
+                ProgressView(value: item.progress).padding(.bottom, 10)
+            }
             Text(caption)
                 .font(.footnote)
                 .foregroundStyle(failure == nil ? Color.secondary : Color.red)
@@ -43,20 +45,21 @@ struct SpecimenScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if !model.items.isEmpty {
-                    Button("添加") { picking = true }.disabled(model.running)
+                    Menu("添加") {
+                        Button("选择字体包") { pick() }
+                        Button("选择解压后的文件夹") { pick(folders: true) }
+                    }
+                    .disabled(model.running)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: Route.history) { Text("记录") }
             }
         }
-        .fileImporter(
-            isPresented: $picking, allowedContentTypes: [.data, .folder],
-            allowsMultipleSelection: true
-        ) {
-            result in
-            if case .success(let urls) = result { model.add(urls) }
-        }
+    }
+
+    private func pick(folders: Bool = false) {
+        picker.present(folders: folders) { model.add($0) }
     }
 
     private var failure: String? {
@@ -155,7 +158,7 @@ struct SpecimenScreen: View {
 
     private func status(_ entry: Item) -> String {
         switch entry.stage {
-        case .reading: return "正在读取"
+        case .reading: return "正在读取 \(Int(entry.progress * 100))%"
         case .ready: return entry.contents
         case .converting: return "正在转换 \(Int(entry.progress * 100))%"
         case .done: return "已完成，\(model.record(entry.record)?.summary ?? "")"
@@ -165,7 +168,7 @@ struct SpecimenScreen: View {
 
     private var caption: String {
         guard let item else {
-            return "选旧版字体包，转成 iOS 27 的字体文件。支持 RAR、ZIP、PingFang.ttc 和解压后的文件夹，可以一次选多套，全部在本机完成。"
+            return "选旧版字体包，转成 iOS 27 的字体文件。支持 RAR、ZIP 和 PingFang.ttc，可以一次选多套，全部在本机完成。"
         }
         if model.items.count > 1 {
             if model.running {
@@ -180,7 +183,8 @@ struct SpecimenScreen: View {
             return "已选 \(model.items.count) 套，同名的结果会自动编号，不会互相覆盖。"
         }
         switch item.stage {
-        case .reading: return "正在读取 \(item.url.lastPathComponent)"
+        case .reading:
+            return "正在读取 \(item.url.lastPathComponent)，已完成 \(Int(item.progress * 100))%。大的压缩包要等一会儿。"
         case .ready: return "\(item.name)：\(item.contents)。转换只整理条目和文件结构，字形原样保留。"
         case .converting: return "正在转换并逐项核对"
         case .done:
@@ -193,7 +197,10 @@ struct SpecimenScreen: View {
 
     @ViewBuilder private var action: some View {
         if model.items.isEmpty {
-            Button("选择字体包") { picking = true }.buttonStyle(Ink())
+            Button("选择字体包") { pick() }.buttonStyle(Ink())
+            Button("选择解压后的文件夹") { pick(folders: true) }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: 44)
         } else if allDone {
             HStack(spacing: 12) {
                 if model.finished.count == 1, let id = model.finished[0].record,
@@ -212,13 +219,16 @@ struct SpecimenScreen: View {
         {
             Button("重新选择") {
                 model.clear()
-                picking = true
+                pick()
             }
             .buttonStyle(Ink())
         } else {
-            Button(model.ready.count > 1 ? "转换 \(model.ready.count) 套" : "转换") { model.convert() }
-                .buttonStyle(Ink())
-                .disabled(model.running || model.ready.isEmpty)
+            let reading = model.items.contains { $0.stage == .reading }
+            Button(reading ? "正在读取" : model.ready.count > 1 ? "转换 \(model.ready.count) 套" : "转换") {
+                model.convert()
+            }
+            .buttonStyle(Ink())
+            .disabled(model.running || model.ready.isEmpty || reading)
         }
     }
 }

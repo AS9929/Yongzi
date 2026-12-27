@@ -42,6 +42,15 @@ final class Model: ObservableObject {
     }
     private var fonts: [String: Font] = [:]
 
+    init() {
+        // 上次运行留下的临时文件：选取器复制进来的字体包和解压出来的字体。
+        let temporary = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
+        where name.hasSuffix("-Inbox") || name.hasPrefix("pack-") {
+            try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
+        }
+    }
+
     static let weightLabels = [
         "ultralight": "极细", "thin": "纤细", "light": "细体", "regular": "常规", "medium": "中黑",
         "semibold": "中粗", "bold": "粗体", "heavy": "特粗",
@@ -74,7 +83,15 @@ final class Model: ObservableObject {
             if selection == nil || urls.count == 1 { selection = item.id }
             let id = item.id
             Task.detached(priority: .userInitiated) {
-                let outcome = Result { try Pack(url) }
+                var last = 0.0
+                let outcome = Result {
+                    try Pack(url) { value in
+                        // 进度变化不到 1% 时不刷新界面。
+                        guard value - last >= 0.01 else { return }
+                        last = value
+                        Task { @MainActor in self.update(id) { $0.progress = value } }
+                    }
+                }
                 await MainActor.run { self.opened(id, outcome) }
             }
         }
@@ -87,6 +104,7 @@ final class Model: ObservableObject {
             items[index].pack = pack
             items[index].weights = pack.previewWeights
             items[index].stage = .ready
+            items[index].progress = 0
             if selection == id, !items[index].weights.contains(weight) {
                 weight =
                     items[index].weights.contains("regular")
@@ -100,6 +118,11 @@ final class Model: ObservableObject {
     func remove(_ id: UUID) {
         guard !running, let index = items.firstIndex(where: { $0.id == id }) else { return }
         if items[index].scoped { items[index].url.stopAccessingSecurityScopedResource() }
+        // 选取器把文件复制到了应用的临时目录，用完就删。
+        if items[index].url.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            items[index].pack = nil
+            try? FileManager.default.removeItem(at: items[index].url)
+        }
         items.remove(at: index)
         fonts = fonts.filter { !$0.key.hasPrefix("\(id)") }
         if selection == id { selection = items.first?.id }

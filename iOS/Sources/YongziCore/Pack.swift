@@ -28,7 +28,8 @@ public final class Pack {
     private let work: URL
 
     /// 打开 PingFang.ttc、压缩包，或解压后的文件夹。压缩包里用到的文件会解压到临时目录。
-    public init(_ url: URL) throws {
+    /// progress 报告读取压缩包的进度，大的压缩包要读一会儿。
+    public init(_ url: URL, progress: (Double) -> Void = { _ in }) throws {
         let manager = FileManager.default
         let work = manager.temporaryDirectory.appendingPathComponent("pack-\(UUID().uuidString)")
         self.work = work
@@ -76,7 +77,7 @@ public final class Pack {
             } else {
                 let folder = work.appendingPathComponent("latin")
                 try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-                try Archive.extract(url) { parts in
+                try Archive.extract(url, progress: progress) { parts in
                     switch Self.classify(parts) {
                     case .chinese:
                         guard chineseFile == nil else {
