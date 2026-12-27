@@ -118,8 +118,12 @@ final class SpecimenView: NSView {
             top -= shape.ascent + shape.descent + gap
         }
         // 笔画互相重叠的字体先合并轮廓，描边才不会露出内部的线。
-        let widest = shapes.map(\.width).max() ?? 0
-        let result = (bounds.size, block.normalized(using: .winding), widest)
+        // 合并轮廓需要 macOS 13，更早的系统直接描边。
+        var merged: CGPath = block
+        if #available(macOS 13.0, *) {
+            merged = block.normalized(using: .winding)
+        }
+        let result = (bounds.size, merged, shapes.map(\.width).max() ?? 0)
         layout = result
         return result
     }
