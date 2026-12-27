@@ -16,3 +16,6 @@ __pycache__/
 *.p12
 *.mobileprovision
 .env*
+xcuserdata/
+*.xcuserstate
+DerivedData/

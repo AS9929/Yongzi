@@ -11,7 +11,7 @@
 
 ## 下载
 
-在 [Releases](https://github.com/AS9929/Yongzi/releases/latest) 下载 `Yongzi.zip`，解压后把「永字」拖进「应用程序」。需要 Apple 芯片的 Mac 和 macOS 27。
+在 [Releases](https://github.com/AS9929/Yongzi/releases/latest) 下载 `Yongzi.dmg`，打开后把「永字」拖进「应用程序」。需要 Apple 芯片的 Mac 和 macOS 27。
 
 应用使用本地临时签名，没有经过 Apple 公证，第一次打开会被系统拦下。到「系统设置 › 隐私与安全性」，在页面下方点「仍要打开」。
 
@@ -44,25 +44,39 @@
 
 ## 从源码构建
 
-需要 Xcode、Python 3.13 和系统自带的 bsdtar。
+这是一个 Xcode 项目。界面用 Swift 和 AppKit 编写，转换引擎用 Python 和 fontTools 编写，构建时打包进应用，两者通过子进程通信。
+
+| 位置 | 内容 |
+| --- | --- |
+| `Yongzi.xcodeproj` | Xcode 项目 |
+| `Yongzi/` | 应用源码、图标和 Info.plist |
+| `Engine/` | 转换引擎和它的测试 |
+| `Scripts/` | 打包引擎、生成 DMG 和绘制图标的脚本 |
+
+需要 Xcode 和 Python 3.13。先准备引擎的依赖，Xcode 构建时会用到。
 
 ```sh
 python3.13 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests
-bash package.sh
+.venv/bin/pip install -r Engine/requirements.txt
 ```
 
-应用生成在 `dist/永字.app`。测试用现场生成的合成字体跑完整的中文转换，不需要任何字体素材，几秒钟结束。
-
-界面是 Swift 和 AppKit，转换引擎是 Python 和 fontTools，两者通过子进程通信。中文转换每 4 GB 内存运行一个进程，8 GB 的 Mac 上是两个。
-
-引擎也可以单独在命令行运行。
+然后打开 `Yongzi.xcodeproj` 直接运行，或者用脚本生成 `dist/永字.app` 和 `dist/Yongzi.dmg`。
 
 ```sh
-python engine.py --mode chinese --template ./PingFangUI.ttc --output ./out ./PingFang.ttc
-python engine.py --mode english --output ./out ./fonts.zip
+bash Scripts/package.sh
+```
+
+引擎的测试用现场生成的合成字体跑完整的中文转换，不需要任何字体素材，几秒钟结束。
+
+```sh
+cd Engine && ../.venv/bin/python -m unittest discover -s tests
+```
+
+中文转换每 4 GB 内存运行一个进程，8 GB 的 Mac 上是两个。引擎也可以单独在命令行运行。
+
+```sh
+.venv/bin/python Engine/engine.py --mode chinese --template ./PingFangUI.ttc --output ./out ./PingFang.ttc
+.venv/bin/python Engine/engine.py --mode english --output ./out ./fonts.zip
 ```
 
 ## 隐私

@@ -11,10 +11,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
-import fonts
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTCollection, TTFont
 
+import fonts
 from engine import collect, discover, title, validate_template
 from latin import add_compatibility_paths, sources
 
