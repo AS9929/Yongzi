@@ -100,25 +100,90 @@ enum Collection {
         }
     }
 
-    /// 把集合里的一个条目拆成独立的字体数据，用于显示样张和让系统的字体引擎检查。
-    static func single(_ face: Face) -> Data {
-        var out = Bytes()
-        let names = face.tables.keys.sorted()
-        directory(&out, version: face.version, count: names.count)
+    enum TableData {
+        case view(View)
+        case bytes([UInt8])
+
+        var count: Int {
+            switch self {
+            case .view(let view): return view.count
+            case .bytes(let bytes): return bytes.count
+            }
+        }
+    }
+
+    /// fontTools 保存 TrueType 字体时的表顺序：这些表在前，其余按名称排序。
+    private static let leading = [
+        "head", "hhea", "maxp", "OS/2", "hmtx", "LTSH", "VDMX", "hdmx", "DMAP", "cmap", "fpgm",
+        "prep", "cvt ",
+        "loca", "glyf", "kern", "name", "post", "gasp", "PCLT",
+    ].map(tag)
+
+    /// 写出单个字体文件，重新计算各表和整个文件的校验和。
+    static func writeFont(version: UInt32, tables input: [UInt32: TableData], to url: URL) throws {
+        var tables = input
+        let headTag = tag("head")
+        guard let original = tables[headTag], original.count >= 12 else {
+            throw ConvertError("字体缺少 head 表")
+        }
+        var head: [UInt8]
+        switch original {
+        case .view(let view): head = view.bytes
+        case .bytes(let bytes): head = bytes
+        }
+        head.replaceSubrange(8..<12, with: [0, 0, 0, 0])
+        tables[headTag] = .bytes(head)
+
+        let names = tables.keys.sorted()
+        let order = leading.filter { tables[$0] != nil } + names.filter { !leading.contains($0) }
+        var offsets: [UInt32: Int] = [:]
         var position = 12 + 16 * names.count
-        for name in names {
-            let record = face.tables[name]!
-            out.u32(Int(name))
-            out.u32(Int(record.checksum))
-            out.u32(position)
-            out.u32(record.view.count)
-            position += (record.view.count + 3) & ~3
+        for name in order {
+            offsets[name] = position
+            position += (tables[name]!.count + 3) & ~3
         }
-        out.data.reserveCapacity(position)
-        for name in names {
-            out.append(face.tables[name]!.view)
-            while out.data.count & 3 != 0 { out.u8(0) }
+        var sums: [UInt32: UInt32] = [:]
+        for (name, data) in tables {
+            switch data {
+            case .view(let view): sums[name] = checksum(view.buffer)
+            case .bytes(let bytes): sums[name] = bytes.withUnsafeBufferPointer(checksum)
+            }
         }
-        return Data(out.data)
+        var header = Bytes()
+        directory(&header, version: version, count: names.count)
+        for name in names {
+            header.u32(Int(name))
+            header.u32(Int(sums[name]!))
+            header.u32(offsets[name]!)
+            header.u32(tables[name]!.count)
+        }
+        // 整个文件的校验和等于目录的校验和加上各表的校验和。
+        let total = sums.values.reduce(header.data.withUnsafeBufferPointer(checksum)) { $0 &+ $1 }
+        let adjustment = 0xB1B0_AFBA &- total
+        head.replaceSubrange(
+            8..<12, with: (0..<4).map { UInt8(truncatingIfNeeded: adjustment >> (24 - 8 * $0)) })
+        tables[headTag] = .bytes(head)
+
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        guard let file = try? FileHandle(forWritingTo: url) else {
+            throw ConvertError("无法写入 \(url.lastPathComponent)")
+        }
+        defer { try? file.close() }
+        try file.write(contentsOf: Data(header.data))
+        let padding = Data(count: 3)
+        for name in order {
+            let length = tables[name]!.count
+            switch tables[name]! {
+            case .view(let view):
+                try file.write(
+                    contentsOf: Data(
+                        bytesNoCopy: UnsafeMutableRawPointer(mutating: view.buffer.baseAddress!),
+                        count: length,
+                        deallocator: .none))
+            case .bytes(let bytes):
+                try file.write(contentsOf: Data(bytes))
+            }
+            if length & 3 != 0 { try file.write(contentsOf: padding.prefix(4 - length & 3)) }
+        }
     }
 }

@@ -19,17 +19,23 @@
 
 ### iOS 版
 
-同一页还有 `Yongzi-iOS.ipa`，可以不经过 Mac，直接在 iPhone 上转换中文字体。需要 iOS 16 或更高版本。
+同一页还有 `Yongzi-iOS.ipa`，可以不经过 Mac，直接在 iPhone 上转换。需要 iOS 16 或更高版本。
 
-<img src="docs/ios.png" width="280" alt="iOS 版读入字体包后的界面：两行大字样张，下面一排字重，底部是转换按钮">
+<img src="docs/ios.png" width="280" alt="iOS 版读入字体包后的界面：两行大字样张，下面一排字重，底部是转换内容的选择和转换按钮">
 
 这个安装包**没有签名**，不能直接安装。请用自己的证书或常用的自签工具签名后再装。
 
-1. 点「选择字体包」，在「文件」里选旧版 `PingFang.ttc`，或装着它的 ZIP。
-2. 点下面一排「永」切换字重，看样张。
-3. 点「转换」。结果保存在「文件 › 我的 iPhone › 永字」里，以字体包命名的文件夹下，也可以点「导出」发到别处。
+1. 点「选择字体包」，在「文件」里选旧版的 RAR、ZIP、`PingFang.ttc`，或解压后的文件夹。可以一次选多套。
+2. 点下面一排「永」切换字重，看样张。选了多套时，点列表里的一行切换。
+3. 选择「中文和数英」「仅中文」或「仅数英」，点「转换」。
+4. 结果保存在「文件 › 我的 iPhone › 永字」里，以字体包命名的文件夹下。重名时自动编号，不会覆盖已有的结果。
+5. 右上角的「记录」列出每一次转换，可以查看文件和日志，导出、改名或删除结果。
 
-iOS 版和 Mac 版对中文的处理完全相同，同一个字体包得到的 `PingFangUI.ttc` 内容一致。它目前不处理数英文件，也不支持 RAR，这两样请用 Mac 版。iOS 版只在模拟器里测试过，还没有在真机上验证。
+iOS 版和 Mac 版的转换规则相同，同一个字体包得到的文件内容一致。和 Mac 版的区别：
+
+- 压缩包由系统自带的 libarchive 读取，支持 RAR、ZIP 和 7z，不支持带密码的压缩包。
+- 单独选一个 `PingFang.ttc` 时只能转换中文。iOS 不允许应用读取它旁边的数英文件，要一起转换请选压缩包或整个文件夹。
+- iOS 版只在模拟器里测试过，还没有在真机上验证。
 
 ## 使用
 
@@ -103,12 +109,14 @@ cd Engine && ../.venv/bin/python -m unittest discover -s tests
 .venv/bin/python Engine/engine.py --mode english --output ./out ./fonts.zip
 ```
 
-iOS 版在 `iOS/` 目录，用 Xcode 打开 `iOS/Yongzi-iOS.xcodeproj` 就能在模拟器里运行，不依赖 Python。下面的脚本生成未签名的 `dist/Yongzi-iOS.ipa`，并让 Swift 引擎和 Python 引擎转换同一个合成字体包，核对两边结果一致。
+iOS 版在 `iOS/` 目录，用 Xcode 打开 `iOS/Yongzi-iOS.xcodeproj` 就能在模拟器里运行，不依赖 Python。转换引擎是同一目录下的 Swift 包 `YongziCore`，应用通过本地包引用它。
 
 ```sh
 bash Scripts/package-ios.sh
 bash Scripts/check-ios-engine.sh
 ```
+
+第一个脚本生成未签名的 `dist/Yongzi-iOS.ipa`。第二个脚本现场生成一套合成字体包，分别以 ZIP、RAR 和文件夹的形式交给 Swift 引擎和 Python 引擎，核对三种转换模式的结果一致。
 
 更新记录见 [CHANGELOG](CHANGELOG.md)，参与方式见 [CONTRIBUTING](CONTRIBUTING.md)。
 
