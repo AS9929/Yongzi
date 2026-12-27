@@ -1,6 +1,8 @@
 """将旧包的英文轮廓移入本机 iOS 27 模拟器的字体，保留新系统的映射和排版表。"""
 
+import json
 import logging
+import os
 import shutil
 import subprocess
 from contextlib import ExitStack
@@ -49,43 +51,79 @@ FAMILIES = {
     ),
 }
 DESTINATIONS = {name: Path(folder) / name for folder, names in FAMILIES.items() for name in names}
+# 从访达启动时没有语言环境，bsdtar 会转义中文路径，导致无法按名称提取。
+UTF8 = {**os.environ, "LC_ALL": "en_US.UTF-8"}
 # 只替换拉丁文字、数字和日常标点。保留新系统图标、控制符和其他文字。
 LATIN = set(range(33, 127)) | set(range(0xA1, 0x250)) | set(map(ord, "‘’“”–—…•€"))
 
 
-def runtime_fonts():
-    """优先用本机 27.0，若未安装则选其他已挂载的 27.x。"""
+def runtime_roots():
+    """向 Xcode 查询运行时位置。新版 Xcode 的挂载点不固定，旧路径仅作后备。"""
+    try:
+        listing = subprocess.run(
+            ["/usr/bin/xcrun", "simctl", "list", "runtimes", "--json"],
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+        runtimes = json.loads(listing.stdout)["runtimes"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        runtimes = []
+    found = [
+        (runtime["version"], Path(runtime["runtimeRoot"]))
+        for runtime in runtimes
+        if runtime.get("version", "").split(".")[0] == "27"
+        and "iOS" in runtime.get("identifier", "")
+        and runtime.get("runtimeRoot")
+    ]
     volumes = Path("/Library/Developer/CoreSimulator/Volumes")
     pattern = "iOS_*/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 27*.simruntime"
-    for runtime in sorted(volumes.glob(pattern), key=lambda path: path.name):
-        folder = runtime / "Contents/Resources/RuntimeRoot/System/Library/Fonts"
+    for runtime in volumes.glob(pattern):
+        version = runtime.stem.removeprefix("iOS ")
+        found.append((version, runtime / "Contents/Resources/RuntimeRoot"))
+    return [root for _, root in sorted(found)]
+
+
+def runtime_fonts():
+    """优先用本机 27.0，若未安装则选其他已挂载的 27.x。"""
+    for root in runtime_roots():
+        folder = root / "System/Library/Fonts"
         if (folder / "Core/SFUI.ttf").is_file():
             return folder
-    raise FileNotFoundError("未找到已挂载的 iOS 27 模拟器字体，请安装对应运行时或只转换中文")
+    raise FileNotFoundError("未找到 iOS 27 模拟器，请在 Xcode 中安装，或选择仅中文")
 
 
-def sources(path, folder):
+def english_root(path):
+    """返回与 PingFang.ttc 同属一套的英文目录。"""
+    for parent in list(path.parents)[:3]:
+        root = parent / "英文/iOS14"
+        if root.is_dir():
+            return root
+    return None
+
+
+def sources(path, folder, only=None):
     """从指定压缩包或解压目录中定位 iOS 14 英文套件，不混用其他版本。"""
-    if path.suffix.lower() == ".ttc":
-        for parent in list(path.parents)[:3]:
-            root = parent / "英文/iOS14"
-            if root.is_dir():
-                return {file.name: file for file in root.glob("*/*") if file.name in DESTINATIONS}
-        return {}
-    listing = subprocess.check_output(["/usr/bin/tar", "-tf", path], text=True)
+    wanted = {only} if only else DESTINATIONS.keys()
+    if path.is_dir() or path.suffix.lower() == ".ttc":
+        root = path if path.is_dir() else english_root(path)
+        return {file.name: file for file in root.glob("*/*") if file.name in wanted} if root else {}
+    listing = subprocess.check_output(["/usr/bin/tar", "-tf", path], text=True, env=UTF8)
     files = {}
     for member in listing.splitlines():
         parts = Path(member).parts
         if len(parts) < 3 or "__MACOSX" in parts or parts[-3].lower() != "ios14":
             continue
         name = parts[-1]
-        if name not in DESTINATIONS:
+        if name not in wanted:
             continue
         if name in files:
             raise ValueError(f"包中存在多个 iOS 14 的 {name}，请按套解压后选择")
         file = folder / name
         with file.open("wb") as stream:
-            subprocess.run(["/usr/bin/tar", "-xOf", path, "--", member], stdout=stream, check=True)
+            subprocess.run(
+                ["/usr/bin/tar", "-xOf", path, "--", member], stdout=stream, check=True, env=UTF8
+            )
         files[name] = file
     return files
 
@@ -215,7 +253,7 @@ def add_compatibility_paths(output):
                 shutil.copyfile(source, destination)
 
 
-def convert_english(path, folder, output, log):
+def convert_english(path, folder, output, log, step):
     """输出到临时目录，调用者在整套转换成功后发布。"""
     files = sources(path, folder)
     if not files:
@@ -224,9 +262,9 @@ def convert_english(path, folder, output, log):
     logging.getLogger("fontTools").setLevel(logging.ERROR)
     templates = runtime_fonts()
     log(f"读取 iOS 27 模拟器模板，转换 {len(files)} 个英文文件")
-    for name, relative in DESTINATIONS.items():
-        if name not in files:
-            continue
+    for done, name in enumerate(sorted(files)):
+        step(done / len(files))
+        relative = DESTINATIONS[name]
         result = output / relative
         result.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -234,5 +272,6 @@ def convert_english(path, folder, output, log):
         except Exception as error:
             raise ValueError(f"转换 {name} 失败，{error}") from error
     add_compatibility_paths(output)
+    step(1)
     log(f"英文完成，已校验 {len(files)} 个文件")
     return len(files)

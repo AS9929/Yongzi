@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 mkdir -p build dist
 stage="$(mktemp -d "$PWD/build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-app="$stage/苹方字体转换器.app"
+app="$stage/永字.app"
 resources="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$resources"
 pyinstaller --clean --noconfirm --onedir --name FontEngine --distpath "$stage" \
@@ -14,7 +14,7 @@ pyinstaller --clean --noconfirm --onedir --name FontEngine --distpath "$stage" \
 mv "$stage/FontEngine" "$resources/"
 swift icon.swift
 iconutil -c icns build/Font.iconset -o "$resources/Font.icns"
-swiftc -O main.swift Interface.swift -o "$app/Contents/MacOS/Converter"
+swiftc -O main.swift Specimen.swift Engine.swift -o "$app/Contents/MacOS/Converter"
 cp Info.plist "$app/Contents/"
 cp LICENSE "$resources/LICENSE.txt"
 python notices.py "$resources/ThirdParty.txt"
@@ -24,7 +24,7 @@ if find "$app" -type f | grep -Eiq '\.(ttc|ttf|otf|woff2?|rar)$'; then
 fi
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
-target="dist/苹方字体转换器.app"
+target="dist/永字.app"
 if [[ -e "$target" ]]; then
     mv "$target" "$stage/previous.app"
 fi
