@@ -88,3 +88,10 @@ try FileManager.default.createDirectory(at: mobile, withIntermediateDirectories:
 try render(pixels: 1024, solid: false, fullBleed: true).representation(
     using: .png, properties: [:])!
     .write(to: mobile.appendingPathComponent("icon.png"))
+
+// iOS 版「关于」页里显示的图标。
+let mark = URL(fileURLWithPath: "iOS/App/Assets.xcassets/Mark.imageset")
+try FileManager.default.createDirectory(at: mark, withIntermediateDirectories: true)
+try render(pixels: 288, solid: false, fullBleed: true).representation(
+    using: .png, properties: [:])!
+    .write(to: mark.appendingPathComponent("mark.png"))

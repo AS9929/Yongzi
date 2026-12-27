@@ -29,3 +29,7 @@ before="$(find "$work/swift-zip-both/演示包" -type f -exec shasum {} + | shas
 test -d "$work/swift-zip-both/演示包 (2)"
 test "$before" = "$(find "$work/swift-zip-both/演示包" -type f -exec shasum {} + | shasum)"
 echo "重名的结果自动编号，没有覆盖"
+
+# iOS 版「关于」页显示的许可文件是仓库根目录那份的副本，两份必须相同。
+cmp LICENSE iOS/App/LICENSE.txt
+echo "iOS 版的许可文件与仓库一致"
