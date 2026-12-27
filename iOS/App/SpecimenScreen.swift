@@ -52,7 +52,8 @@ struct SpecimenScreen: View {
                     .disabled(model.running)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink(value: Route.about) { Text("关于") }
                 NavigationLink(value: Route.history) { Text("记录") }
             }
         }

@@ -14,6 +14,8 @@ struct YongziApp: App {
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case .history: HistoryScreen()
+                        case .about: AboutScreen()
+                        case .license: LicenseScreen()
                         case .record(let id): RecordScreen(id: id)
                         }
                     }
@@ -25,6 +27,8 @@ struct YongziApp: App {
                 // 自动化测试用：-screen 指定启动后直接打开的界面。
                 switch UserDefaults.standard.string(forKey: "screen") {
                 case "history": path = [.history]
+                case "about": path = [.about]
+                case "license": path = [.about, .license]
                 case "record": path = model.history.first.map { [.history, .record($0.id)] } ?? []
                 default: break
                 }
@@ -35,6 +39,8 @@ struct YongziApp: App {
 
 enum Route: Hashable {
     case history
+    case about
+    case license
     case record(UUID)
 }
 
