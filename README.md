@@ -25,7 +25,7 @@
 
 这个安装包**没有签名**，不能直接安装。请用自己的证书或常用的自签工具签名后再装。
 
-1. 点「选择字体包」，在「文件」里选旧版的 RAR、ZIP、`PingFang.ttc`，或解压后的文件夹。可以一次选多套。
+1. 点「选择字体包」，在「文件」里选旧版的 RAR、ZIP 或 `PingFang.ttc`，可以一次选多套。已经解压的字体包，点「选择解压后的文件夹」，进入那个文件夹后点右上角的「打开」。
 2. 点下面一排「永」切换字重，看样张。选了多套时，点列表里的一行切换。
 3. 选择「中文和数英」「仅中文」或「仅数英」，点「转换」。
 4. 结果保存在「文件 › 我的 iPhone › 永字」里，以字体包命名的文件夹下。重名时自动编号，不会覆盖已有的结果。
@@ -114,9 +114,10 @@ iOS 版在 `iOS/` 目录，用 Xcode 打开 `iOS/Yongzi-iOS.xcodeproj` 就能在
 ```sh
 bash Scripts/package-ios.sh
 bash Scripts/check-ios-engine.sh
+bash Scripts/ui-test-ios.sh <模拟器的设备标识>
 ```
 
-第一个脚本生成未签名的 `dist/Yongzi-iOS.ipa`。第二个脚本现场生成一套合成字体包，分别以 ZIP、RAR 和文件夹的形式交给 Swift 引擎和 Python 引擎，核对三种转换模式的结果一致。
+第一个脚本生成未签名的 `dist/Yongzi-iOS.ipa`。第二个脚本现场生成一套合成字体包，分别以 ZIP、RAR 和文件夹的形式交给 Swift 引擎和 Python 引擎，核对三种转换模式的结果一致。第三个脚本在已经启动的模拟器里实际点一遍选文件、选文件夹和转换的流程，模拟器的系统语言要是英文，这一项不在自动检查里。
 
 更新记录见 [CHANGELOG](CHANGELOG.md)，参与方式见 [CONTRIBUTING](CONTRIBUTING.md)。
 

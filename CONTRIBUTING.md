@@ -17,7 +17,7 @@
 ```sh
 .venv/bin/pip install ruff
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-swift format lint --strict Yongzi/*.swift Scripts/make-icon.swift iOS/App/*.swift iOS/Sources/*/*.swift
+swift format lint --strict Yongzi/*.swift Scripts/make-icon.swift iOS/App/*.swift iOS/UITests/*.swift iOS/Sources/*/*.swift
 (cd Engine && ../.venv/bin/python -m unittest discover -s tests)
 bash Scripts/check-ios-engine.sh
 ```

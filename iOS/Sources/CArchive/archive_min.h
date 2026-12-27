@@ -18,6 +18,8 @@ int archive_read_next_header(struct archive *, struct archive_entry **);
 ssize_t archive_read_data(struct archive *, void *, size_t);
 int archive_read_free(struct archive *);
 const char *archive_error_string(struct archive *);
+// 第二个参数为 -1 时，返回已经从压缩包文件里读了多少字节。
+int64_t archive_filter_bytes(struct archive *, int);
 
 const char *archive_entry_pathname(struct archive_entry *);
 const char *archive_entry_pathname_utf8(struct archive_entry *);
