@@ -11,7 +11,7 @@
 
 ## 下载
 
-在 [Releases](https://github.com/AS9929/Yongzi/releases/latest) 下载 `Yongzi.dmg`，打开后把「永字」拖进「应用程序」。需要 Apple 芯片的 Mac 和 macOS 27。
+在 [Releases](https://github.com/AS9929/Yongzi/releases/latest) 下载 `Yongzi.dmg`，打开后把「永字」拖进「应用程序」。需要 Apple 芯片的 Mac，系统为 macOS 12 或更高版本。目前只在 macOS 27 上实际测试过。
 
 应用使用本地临时签名，没有经过 Apple 公证，第一次打开会被系统拦下。到「系统设置 › 隐私与安全性」，在页面下方点「仍要打开」。
 
@@ -31,7 +31,7 @@
 | 中文 | 包含 TrueType PingFangSC 的旧版 PingFang.ttc | 有权使用的 CFF 格式 PingFangUI.ttc 模板 |
 | 英文 | `iOS14` 目录下的配套英文字体，压缩包或已解压的文件夹都可以 | 在 Xcode 中安装的 iOS 27 模拟器 |
 
-选「中文和英文」时，包里只有其中一种，就只转换那一种。
+选「中文和英文」时，包里只有其中一种，就只转换那一种。转换中文不需要 Xcode。转换英文需要能安装 iOS 27 模拟器的 Xcode，所以要用较新的系统。
 
 中文模板要满足这些条件：232 个字体条目，1000 UPM，单一 CFF 字体字典，所有条目共用同一套轮廓和字符映射。iOS 27 模拟器自带的 PingFangUI.ttc 是另一种格式，不能当模板用。
 
