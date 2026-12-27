@@ -453,7 +453,7 @@ def validate_template(path):
         raise ValueError("请选择自备的 PingFangUI.ttc 中文模板")
     with TTCollection(path, lazy=True) as fonts:
         if len(fonts) != 232:
-            raise ValueError("中文模板需要包含 232 个字体条目")
+            raise ValueError(f"中文模板需要包含 232 个字体条目，这个文件有 {len(fonts)} 个")
         first = fonts[0]
         required = {*TABLES, "VORG", "GSUB", "cmap"}
         if not required.issubset(first.keys()) or first["head"].unitsPerEm != 1000:
@@ -479,6 +479,7 @@ def main():
         "--template", type=Path, default=DEFAULT_TEMPLATE, help="自备的 CFF PingFangUI.ttc"
     )
     parser.add_argument("--mode", choices=("both", "chinese", "english"), default="both")
+    parser.add_argument("--check-template", action="store_true", help="只检查中文模板是否可用")
     parser.add_argument("--preview", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--preview-result", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("inputs", nargs="*", type=Path)
@@ -489,6 +490,16 @@ def main():
         return 0
     if args.preview or args.preview_result:
         return run_preview(args)
+    if args.check_template:
+        try:
+            validate_template(args.template)
+        except Exception as error:  # noqa: BLE001  将不同的字体解析错误统一报告给界面。
+            reason = explain(error)
+            log(f"模板不能使用　{reason}")
+            emit(failed="中文模板", reason=reason)
+            return 1
+        log("模板可以使用")
+        return 0
     if not args.output or not args.inputs:
         parser.error("请指定 --output 和至少一个输入")
     signal.signal(signal.SIGTERM, cancel)

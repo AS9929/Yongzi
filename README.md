@@ -1,5 +1,7 @@
 # 永字 · Yongzi
 
+[![CI](https://github.com/AS9929/Yongzi/actions/workflows/ci.yml/badge.svg)](https://github.com/AS9929/Yongzi/actions/workflows/ci.yml)
+
 把旧版 iOS 字体包转换成 iOS 27 字体文件的 macOS 工具，全程在本机离线完成。拖入字体包，先看样张，再转换。原名「苹方字体转换器」，由 Max 开发。
 
 <picture>
@@ -33,7 +35,21 @@
 
 选「中文和英文」时，包里只有其中一种，就只转换那一种。转换中文不需要 Xcode。转换英文需要能安装 iOS 27 模拟器的 Xcode，所以要用较新的系统。
 
-中文模板要满足这些条件：232 个字体条目，1000 UPM，单一 CFF 字体字典，所有条目共用同一套轮廓和字符映射。iOS 27 模拟器自带的 PingFangUI.ttc 是另一种格式，不能当模板用。
+### 中文模板
+
+模板是一份 PingFangUI.ttc，永字把旧字体的轮廓写进它，名称和排版信息保持不变。它要满足这些条件：
+
+- 232 个字体条目
+- CFF 轮廓，1000 UPM，单一 CFF 字体字典
+- 所有条目共用同一套轮廓和字符映射
+
+选好模板后永字会立刻检查，不合要求会在窗口里说明原因。也可以在命令行检查。
+
+```sh
+.venv/bin/python Engine/engine.py --check-template --template ./PingFangUI.ttc
+```
+
+iOS 27 模拟器和 macOS 27 自带的 PingFangUI.ttc 只有 32 个条目，是另一种格式，不能当模板用。项目不提供模板，请使用你有权使用的文件。
 
 ## 限制
 
@@ -78,6 +94,8 @@ cd Engine && ../.venv/bin/python -m unittest discover -s tests
 .venv/bin/python Engine/engine.py --mode chinese --template ./PingFangUI.ttc --output ./out ./PingFang.ttc
 .venv/bin/python Engine/engine.py --mode english --output ./out ./fonts.zip
 ```
+
+更新记录见 [CHANGELOG](CHANGELOG.md)，参与方式见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 ## 隐私
 

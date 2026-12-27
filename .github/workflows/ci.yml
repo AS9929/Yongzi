@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 测试和构建
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: 安装引擎依赖
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r Engine/requirements.txt ruff==0.17.8
+      - name: 检查 Python 代码
+        run: |
+          .venv/bin/ruff check .
+          .venv/bin/ruff format --check .
+      - name: 运行引擎测试
+        working-directory: Engine
+        run: ../.venv/bin/python -m unittest discover -s tests
+      - name: 检查 Swift 代码格式
+        run: swift format lint --strict Yongzi/*.swift Scripts/make-icon.swift
+      - name: 构建应用和 DMG
+        run: bash Scripts/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Yongzi
+          path: dist/Yongzi.dmg
+          if-no-files-found: error

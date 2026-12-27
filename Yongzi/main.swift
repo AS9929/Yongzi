@@ -70,6 +70,8 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var problem = false
     private var hovering = false
     private var task: EngineTask?
+    private var templateTask: EngineTask?
+    private var templateProblem: String?
     private var previewTask: EngineTask?
     private var previewToken = 0
     private var scratchCount = 0
@@ -110,6 +112,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.refresh()
         }
         refresh()
+        checkTemplate()
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -371,6 +374,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let chinese = mode.indexOfSelectedItem != 2
         let hasTemplate = FileManager.default.isReadableFile(atPath: template.path)
+        let usable = hasTemplate && templateProblem == nil
         templateField.stringValue =
             !chinese ? "仅英文不需要模板" : hasTemplate ? template.lastPathComponent : "未选择"
         templateField.textColor = chinese && hasTemplate ? .labelColor : .secondaryLabelColor
@@ -382,7 +386,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mode.isEnabled = !busy
         let loaded = stage == .ready || stage == .done
         convertButton.isHidden = busy
-        convertButton.isEnabled = loaded && (!chinese || hasTemplate)
+        convertButton.isEnabled = loaded && (!chinese || usable)
         cancelButton.isHidden = !busy
         revealButton.isHidden = busy || saved.isEmpty
 
@@ -397,6 +401,8 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .ready:
             if chinese && !hasTemplate {
                 text = "转换中文需要自备的 232 项 CFF 格式 PingFangUI.ttc，请先选择模板。"
+            } else if chinese, let templateProblem {
+                text = "这个模板不能用：\(templateProblem)。请换一个，或改为仅英文。"
             } else if let reason = current.flatMap({ unreadable[$0] }) {
                 text = reason
             } else if text.isEmpty, let faces {
@@ -618,8 +624,26 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if panel.runModal() == .OK, let url = panel.url {
             template = url
             UserDefaults.standard.set(url, forKey: "ChineseTemplate")
-            refresh()
+            checkTemplate()
         }
+    }
+
+    /// 选好模板就让引擎检查，不合要求的当场说明，不必等到转换失败。
+    private func checkTemplate() {
+        templateTask?.cancel()
+        templateProblem = nil
+        refresh()
+        guard FileManager.default.isReadableFile(atPath: template.path) else { return }
+        let path = template.path
+        var reason: String?
+        templateTask = EngineTask(
+            ["--check-template", "--template", path],
+            event: { reason = $0.reason ?? reason },
+            finish: { [weak self] succeeded in
+                guard let self, self.template.path == path else { return }
+                self.templateProblem = succeeded ? nil : reason ?? "无法读取"
+                self.refresh()
+            })
     }
 
     @objc private func changeFolder() {
@@ -678,6 +702,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         task?.cancel()
         previewTask?.cancel()
+        templateTask?.cancel()
         try? FileManager.default.removeItem(at: scratch)
     }
 }
