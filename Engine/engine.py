@@ -1,4 +1,4 @@
-"""离线转换旧版中文集合及配套的 iOS 14 英文字体。"""
+"""离线转换旧版中文集合及配套的 iOS 14 数英字体。"""
 
 import argparse
 import json
@@ -318,7 +318,7 @@ def title(path):
 
 
 def convert(path, destination, mode, template, step=lambda _: None):
-    """中英文共用临时目录，全套通过后再发布，重名自动编号。"""
+    """中文和数英共用临时目录，全套通过后再发布，重名自动编号。"""
     with tempfile.TemporaryDirectory(dir=destination, prefix=".convert-") as temp:
         folder = Path(temp)
         ready = folder / "ready"
@@ -330,8 +330,8 @@ def convert(path, destination, mode, template, step=lambda _: None):
             count = convert_english(path, folder, ready, log, lambda part: step(part * share))
             if not count:
                 if mode == "english":
-                    raise ValueError("没有找到 iOS14 目录下的配套英文字体，请选择原始压缩包")
-                log("未找到 iOS 14 英文套件，仅处理中文")
+                    raise ValueError("没有找到 iOS14 目录下的配套数英字体，请选择原始压缩包")
+                log("未找到 iOS 14 数英套件，仅处理中文")
         if source:
             start = share if count else 0
             convert_chinese(
@@ -340,7 +340,7 @@ def convert(path, destination, mode, template, step=lambda _: None):
         elif mode == "chinese" or not count:
             raise ValueError("没有找到旧版 PingFang.ttc")
         elif mode == "both":
-            log("没有找到旧版 PingFang.ttc，仅处理英文")
+            log("没有找到旧版 PingFang.ttc，仅处理数英")
         name = title(path)
         for number in range(1, 10000):
             output = destination / (name if number == 1 else f"{name} ({number})")
@@ -371,7 +371,7 @@ def preview(path, folder):
     weights = export_faces(source, select_faces(source), folder) if source else {}
     english = sources(path, folder, only="SFUI.ttf").get("SFUI.ttf")
     if not weights and not english and not sources(path, folder):
-        raise ValueError("没有找到旧版 PingFang.ttc 或 iOS14 英文字体")
+        raise ValueError("没有找到旧版 PingFang.ttc 或 iOS14 数英字体")
     emit(weights=weights, english=str(english) if english else None)
 
 
@@ -416,7 +416,7 @@ def discover(path):
 
 
 def collect(inputs):
-    """列出待转换的字体包。英文目录若已属于某个 PingFang.ttc，则不再单独列出。"""
+    """列出待转换的字体包。数英目录若已属于某个 PingFang.ttc，则不再单独列出。"""
     found = {}
     for path in inputs:
         for item in discover(path):
@@ -513,7 +513,7 @@ def main():
             return 1
     packs = collect(args.inputs)
     if not packs:
-        log("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 英文目录")
+        log("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 数英目录")
         return 1
     args.output.mkdir(parents=True, exist_ok=True)
     failed = 0
@@ -544,7 +544,7 @@ def run_preview(args):
         packs = collect(args.inputs)
         emit(packs=[{"name": title(path), "path": str(path)} for path in packs])
         if not packs:
-            raise ValueError("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 英文目录")
+            raise ValueError("没有找到 RAR、ZIP、旧版 PingFang.ttc 或 iOS14 数英目录")
         preview(packs[0], args.preview)
     except Exception as error:  # noqa: BLE001  预览失败的原因交给界面显示。
         emit(failed="预览", reason=explain(error))

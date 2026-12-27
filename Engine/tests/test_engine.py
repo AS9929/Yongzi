@@ -180,6 +180,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(events["failed"], ["测试字体"])
         self.assertIn("iOS14", events["reason"][0])
+        self.assertIn("数英", events["reason"][0])
 
     @staticmethod
     def height(face, char):

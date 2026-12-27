@@ -233,7 +233,8 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 form.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             ])
 
-        mode.addItems(withTitles: ["中文和英文", "仅中文", "仅英文"])
+        mode.addItems(withTitles: ["中文和数英", "仅中文", "仅数英"])
+        mode.toolTip = "数英包括数字、英文字母和常用标点"
         mode.target = self
         mode.action = #selector(refresh)
         let names = ["转换", "模板", "存到"].map { label($0, color: .secondaryLabelColor) }
@@ -376,7 +377,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hasTemplate = FileManager.default.isReadableFile(atPath: template.path)
         let usable = hasTemplate && templateProblem == nil
         templateField.stringValue =
-            !chinese ? "仅英文不需要模板" : hasTemplate ? template.lastPathComponent : "未选择"
+            !chinese ? "仅数英无需中文模板" : hasTemplate ? template.lastPathComponent : "未选择"
         templateField.textColor = chinese && hasTemplate ? .labelColor : .secondaryLabelColor
         templateField.toolTip = chinese ? template.path : nil
         templateButton.isEnabled = chinese && !busy
@@ -402,12 +403,12 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if chinese && !hasTemplate {
                 text = "转换中文需要自备的 232 项 CFF 格式 PingFangUI.ttc，请先选择模板。"
             } else if chinese, let templateProblem {
-                text = "这个模板不能用：\(templateProblem)。请换一个，或改为仅英文。"
+                text = "这个模板不能用，\(templateProblem)。请换一个，或改为仅数英。"
             } else if let reason = current.flatMap({ unreadable[$0] }) {
                 text = reason
             } else if text.isEmpty, let faces {
-                let english = faces.english == nil ? "没有配套英文" : "含配套英文"
-                text = faces.weights.isEmpty ? "只有英文" : "中文 \(faces.outlines) 个字重，\(english)"
+                let english = faces.english == nil ? "没有配套数英" : "含配套数英"
+                text = faces.weights.isEmpty ? "只有数英" : "中文 \(faces.outlines) 个字重，\(english)"
             }
         }
         status.stringValue = text
@@ -682,7 +683,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             string: """
                 开发者 \(developer)
 
-                把旧版中文集合和配套英文字体转换成 iOS 27 的字体文件。只在本机读写，不上传字体，也不修改设备。
+                把旧版中文集合和配套的数英字体转换成 iOS 27 的字体文件。只在本机读写，不上传字体，也不修改设备。
 
                 字体、模板和转换结果不在源码的 MIT 许可范围内，请确认你有权使用它们。本工具与 Apple 和 lara-f2 无隶属关系。
                 """,

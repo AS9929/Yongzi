@@ -1,4 +1,4 @@
-"""将旧包的英文轮廓移入本机 iOS 27 模拟器的字体，保留新系统的映射和排版表。"""
+"""将旧包的数英轮廓移入本机 iOS 27 模拟器的字体，保留新系统的映射和排版表。"""
 
 import json
 import logging
@@ -94,7 +94,7 @@ def runtime_fonts():
 
 
 def english_root(path):
-    """返回与 PingFang.ttc 同属一套的英文目录。"""
+    """返回与 PingFang.ttc 同属一套的数英目录。"""
     for parent in list(path.parents)[:3]:
         root = parent / "英文/iOS14"
         if root.is_dir():
@@ -103,7 +103,7 @@ def english_root(path):
 
 
 def sources(path, folder, only=None):
-    """从指定压缩包或解压目录中定位 iOS 14 英文套件，不混用其他版本。"""
+    """从指定压缩包或解压目录中定位 iOS 14 数英套件，不混用其他版本。"""
     wanted = {only} if only else DESTINATIONS.keys()
     if path.is_dir() or path.suffix.lower() == ".ttc":
         root = path if path.is_dir() else english_root(path)
@@ -143,7 +143,7 @@ def freeze_metrics(font):
 def transplant(source, target):
     """按 Unicode 移植单个字体，先展开复合字，避免引用旧字形编号。"""
     if source["head"].unitsPerEm != target["head"].unitsPerEm:
-        raise ValueError("英文字体的单位与系统模板不匹配")
+        raise ValueError("数英字体的单位与系统模板不匹配")
     old = source.getBestCmap()
     new = target.getBestCmap()
     glyphs = source.getGlyphSet()
@@ -261,7 +261,7 @@ def convert_english(path, folder, output, log, step):
     # 旧包存在大量填充字节和旧时间戳告警，异常仍通过逐文件回读检查报告。
     logging.getLogger("fontTools").setLevel(logging.ERROR)
     templates = runtime_fonts()
-    log(f"读取 iOS 27 模拟器模板，转换 {len(files)} 个英文文件")
+    log(f"读取 iOS 27 模拟器模板，转换 {len(files)} 个数英文件")
     for done, name in enumerate(sorted(files)):
         step(done / len(files))
         relative = DESTINATIONS[name]
@@ -273,5 +273,5 @@ def convert_english(path, folder, output, log, step):
             raise ValueError(f"转换 {name} 失败，{error}") from error
     add_compatibility_paths(output)
     step(1)
-    log(f"英文完成，已校验 {len(files)} 个文件")
+    log(f"数英完成，已校验 {len(files)} 个文件")
     return len(files)

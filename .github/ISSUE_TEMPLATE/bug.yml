@@ -25,9 +25,9 @@ body:
     attributes:
       label: 转换的内容
       options:
-        - 中文和英文
+        - 中文和数英
         - 仅中文
-        - 仅英文
+        - 仅数英
         - 和转换无关
     validations:
       required: true
