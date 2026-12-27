@@ -8,6 +8,8 @@ from pathlib import Path
 
 import freetype
 
+from sfui import adapt_sfui, reorder_soft
+
 # 已核对过的 14 → 27 文件。只允许明确列出的文件名，避免归档路径决定输出位置。
 FAMILIES = {
     "Core": (
@@ -83,11 +85,15 @@ def sources(path, folder, only=None):
 
 
 def convert_file(source, result):
-    """文件名与目标版本一致时只迁移路径，不引入系统模板中的任何字形。"""
+    """适配主字体和圆体，其他配套字体按字节保留。"""
     face = freetype.Face(str(source))
     for index in range(face.num_faces):
         if not freetype.Face(str(source), index).num_glyphs:
             raise ValueError(f"{source.name} 的第 {index + 1} 个字体为空")
+    if source.name in ("SFUI.ttf", "SFUIItalic.ttf") and adapt_sfui(source, result):
+        return "已重建样式表，原包无轮廓变化，各字重保持原字形"
+    if source.name == "SFUISoft.ttc" and reorder_soft(source, result):
+        return "已按 iOS 27 字重顺序重排圆体集合"
     shutil.copyfile(source, result)
     if not filecmp.cmp(source, result, shallow=False):
         raise ValueError(f"{source.name} 与原始文件内容不一致")
@@ -118,14 +124,16 @@ def convert_english(path, folder, output, log, step):
     files = sources(path, folder)
     if not files:
         return 0
-    log(f"正在整理 {len(files)} 个数英文件")
+    log(f"正在转换 {len(files)} 个数英文件")
     for done, name in enumerate(sorted(files)):
         step(done / len(files))
         relative = DESTINATIONS[name]
         result = output / relative
         result.parent.mkdir(parents=True, exist_ok=True)
         try:
-            convert_file(files[name], result)
+            change = convert_file(files[name], result)
+            if change:
+                log(f"{name} {change}")
         except Exception as error:
             raise ValueError(f"转换 {name} 失败，{error}") from error
     add_compatibility_paths(output)

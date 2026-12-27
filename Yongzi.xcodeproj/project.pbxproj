@@ -137,6 +137,7 @@
 			inputPaths = (
 				"$(SRCROOT)/Engine/engine.py",
 				"$(SRCROOT)/Engine/latin.py",
+				"$(SRCROOT)/Engine/sfui.py",
 				"$(SRCROOT)/Engine/notices.py",
 				"$(SRCROOT)/Engine/requirements.txt",
 				"$(SRCROOT)/Scripts/build-engine.sh",
@@ -212,14 +213,14 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				EXECUTABLE_NAME = Yongzi;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Yongzi/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
-				MARKETING_VERSION = 2.2;
+				MARKETING_VERSION = 2.3;
 				PRODUCT_BUNDLE_IDENTIFIER = local.fonts.Yongzi;
 				PRODUCT_MODULE_NAME = Yongzi;
 				PRODUCT_NAME = "永字";
@@ -234,14 +235,14 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				EXECUTABLE_NAME = Yongzi;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Yongzi/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
-				MARKETING_VERSION = 2.2;
+				MARKETING_VERSION = 2.3;
 				PRODUCT_BUNDLE_IDENTIFIER = local.fonts.Yongzi;
 				PRODUCT_MODULE_NAME = Yongzi;
 				PRODUCT_NAME = "永字";
