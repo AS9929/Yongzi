@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/AS9929/Yongzi/actions/workflows/ci.yml/badge.svg)](https://github.com/AS9929/Yongzi/actions/workflows/ci.yml)
 
-把旧版 iOS 字体包转换成 iOS 27 字体文件的 macOS 工具，全程在本机离线完成。拖入字体包，先看样张，再转换。原名「苹方字体转换器」，由 Max 开发。
+把旧版 iOS 字体包转换成 iOS 27 字体文件的工具，有 macOS 版和 iOS 版，全程在本机离线完成。拖入字体包，先看样张，再转换。原名「苹方字体转换器」，由 Max 开发。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
@@ -16,6 +16,20 @@
 在 [Releases](https://github.com/AS9929/Yongzi/releases/latest) 下载 `Yongzi.dmg`，打开后把「永字」拖进「应用程序」。需要 Apple 芯片的 Mac，系统为 macOS 12 或更高版本。目前只在 macOS 27 上实际测试过。
 
 应用使用本地临时签名，没有经过 Apple 公证，第一次打开会被系统拦下。到「系统设置 › 隐私与安全性」，在页面下方点「仍要打开」。
+
+### iOS 版
+
+同一页还有 `Yongzi-iOS.ipa`，可以不经过 Mac，直接在 iPhone 上转换中文字体。需要 iOS 16 或更高版本。
+
+<img src="docs/ios.png" width="280" alt="iOS 版读入字体包后的界面：两行大字样张，下面一排字重，底部是转换按钮">
+
+这个安装包**没有签名**，不能直接安装。请用自己的证书或常用的自签工具签名后再装。
+
+1. 点「选择字体包」，在「文件」里选旧版 `PingFang.ttc`，或装着它的 ZIP。
+2. 点下面一排「永」切换字重，看样张。
+3. 点「转换」。结果保存在「文件 › 我的 iPhone › 永字」里，以字体包命名的文件夹下，也可以点「导出」发到别处。
+
+iOS 版和 Mac 版对中文的处理完全相同，同一个字体包得到的 `PingFangUI.ttc` 内容一致。它目前不处理数英文件，也不支持 RAR，这两样请用 Mac 版。iOS 版只在模拟器里测试过，还没有在真机上验证。
 
 ## 使用
 
@@ -60,7 +74,8 @@
 | `Yongzi.xcodeproj` | Xcode 项目 |
 | `Yongzi/` | 应用源码、图标和 Info.plist |
 | `Engine/` | 转换引擎和它的测试 |
-| `Scripts/` | 打包引擎、生成 DMG 和绘制图标的脚本 |
+| `Scripts/` | 打包引擎、生成 DMG 和 IPA、绘制图标的脚本 |
+| `iOS/` | iOS 版：Xcode 项目、界面源码和 Swift 写的转换引擎 |
 
 需要 Xcode 和 Python 3.13。先准备引擎的依赖，Xcode 构建时会用到。
 
@@ -86,6 +101,13 @@ cd Engine && ../.venv/bin/python -m unittest discover -s tests
 ```sh
 .venv/bin/python Engine/engine.py --mode chinese --output ./out ./PingFang.ttc
 .venv/bin/python Engine/engine.py --mode english --output ./out ./fonts.zip
+```
+
+iOS 版在 `iOS/` 目录，用 Xcode 打开 `iOS/Yongzi-iOS.xcodeproj` 就能在模拟器里运行，不依赖 Python。下面的脚本生成未签名的 `dist/Yongzi-iOS.ipa`，并让 Swift 引擎和 Python 引擎转换同一个合成字体包，核对两边结果一致。
+
+```sh
+bash Scripts/package-ios.sh
+bash Scripts/check-ios-engine.sh
 ```
 
 更新记录见 [CHANGELOG](CHANGELOG.md)，参与方式见 [CONTRIBUTING](CONTRIBUTING.md)。
