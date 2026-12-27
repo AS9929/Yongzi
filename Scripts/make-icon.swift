@@ -1,8 +1,9 @@
-// 绘制应用图标。白底上一个「永」，左半只描边，右半填墨，对应转换前后。所有尺寸以实际像素输出。
+// 绘制应用图标并写入资源目录，在仓库根目录运行 swift Scripts/make-icon.swift。
+// 白底上一个「永」，左半只描边，右半填墨，对应转换前后。所有尺寸以实际像素输出。
 import AppKit
 import CoreText
 
-let directory = URL(fileURLWithPath: "build/Font.iconset")
+let directory = URL(fileURLWithPath: "Yongzi/Assets.xcassets/AppIcon.appiconset")
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {

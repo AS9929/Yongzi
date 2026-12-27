@@ -15,7 +15,7 @@ def generate(destination):
             "Portions of this software are copyright © 2023 The FreeType Project "
             "(www.freetype.org). All rights reserved."
         ),
-        Path("licenses/FTL.txt").read_text(),
+        (Path(__file__).parent / "licenses/FTL.txt").read_text(),
         f"Python {sys.version.split()[0]}",
         (Path(sysconfig.get_path("stdlib")) / "LICENSE.txt").read_text(),
     ]
