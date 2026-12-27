@@ -25,7 +25,7 @@ bash Scripts/check-ios-engine.sh
 几点约定：
 
 - 引擎的改动要有测试。测试用 `Engine/tests/fonts.py` 现场生成合成字体，不要往仓库里加真实字体。
-- 中文的转换规则有两份实现：`Engine/collection.py` 和 `iOS/Sources/YongziCore`。改了一边，另一边要跟着改，`Scripts/check-ios-engine.sh` 会核对两边的结果。
+- 转换规则有两份实现：`Engine/` 里的 Python 和 `iOS/Sources/YongziCore` 里的 Swift。改了一边，另一边要跟着改，`Scripts/check-ios-engine.sh` 会核对两边的结果。
 - 界面的文字用用户能看懂的说法，错误要说清楚原因和下一步该做什么。
 - 界面的改动请在 pull request 里附上浅色和深色的截图。
 - 用户能感觉到的变化，记到 [CHANGELOG](CHANGELOG.md) 里。

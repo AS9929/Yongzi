@@ -1,182 +1,214 @@
 // Copyright © 2026 Max
-// 把旧版 PingFang.ttc 按 iOS 27 的命名约定重建成 PingFangUI.ttc。
-// 所有字形、字符映射和宽度都来自原字体，规则与 Mac 版的 Engine/collection.py 相同。
-import CoreGraphics
+// 一套字体包：找出里面的旧版中文集合和 iOS 14 数英文件，转换后整套发布到目标目录。
 import CoreText
 import Foundation
 
-public struct ConversionReport {
-    /// 用到的原字体条目数。
-    public let sources: Int
-    /// 写出的条目数。
-    public let entries: Int
+public enum Mode: String, CaseIterable, Sendable {
+    case both, chinese, english
+}
+
+public struct ConversionResult: Sendable {
+    /// 结果所在的文件夹，重名时已经自动编号。
+    public let folder: URL
+    /// 中文集合写出的条目数，没有转换中文时为 0。
+    public let chineseEntries: Int
+    /// 整理的数英文件数。
+    public let latinFiles: Int
 }
 
 public final class Pack {
-    public static let weights = [
-        "ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy",
-    ]
-    static let regions = ["SC", "TC", "HK", "MO"]
-    static let styles = [
-        "Regular", "Ultralight", "Thin", "Light", "Medium", "Semibold", "Bold", "Heavy", "Default",
-    ]
-    /// 144 个界面条目、24 个公开条目和 64 个内部条目，顺序固定。
-    static let families = [
-        (".PingFang UI Text", 9), (".PingFang UI Display", 9), (".PingFang UI Watch Text", 9),
-        (".PingFang UI Watch Display", 9), ("PingFang", 6), (".PingFang", 8),
-        (".PingFang Watch", 8),
-    ]
-    static let protected = ["glyf", "loca", "cmap", "hmtx", "maxp"]
-
     /// 字体包的名称，用来给结果的文件夹命名。
     public let title: String
-    let file: FontFile
-    /// 每个地区有哪些字重，指向原字体里的第几个条目。
-    let available: [String: [String: Int]]
+    /// 原包里的 iOS 14 数英文件数。
+    public var latinCount: Int { latin.count }
+    public var hasChinese: Bool { chinese != nil }
 
-    /// 打开 PingFang.ttc，或装着它的 ZIP。
+    private let chinese: Chinese?
+    private let latin: [String: URL]
+    private let work: URL
+
+    /// 打开 PingFang.ttc、压缩包，或解压后的文件夹。压缩包里用到的文件会解压到临时目录。
     public init(_ url: URL) throws {
-        let kind = url.pathExtension.lowercased()
-        if kind == "rar" || kind == "7z" {
-            throw ConvertError("暂不支持 \(kind.uppercased())，请先解压，或换成 ZIP")
-        }
-        file = kind == "zip" ? try FontFile(Zip.extractChineseCollection(url)) : try FontFile(url)
-        let name = url.deletingPathExtension().lastPathComponent
-        title = name.isEmpty || name.lowercased() == "pingfang" ? "PingFang" : name
-
-        var found: [String: [String: Int]] = [:]
-        var valid: [Int: Bool] = [:]
-        for (index, face) in file.faces.enumerated() {
-            // 优先使用公开名称，忽略说明页和没有字符映射的条目。
-            let name = face.postScriptName ?? ""
-            let parts = name.drop { $0 == "." }.split(
-                separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, parts[0].hasPrefix("PingFang") else { continue }
-            let region = String(parts[0].dropFirst(8))
-            let style = parts[1].lowercased()
-            guard Self.regions.contains(region), Self.weights.contains(style),
-                Self.protected.allSatisfy({ face.table($0) != nil })
-            else { continue }
-            let offset = face.table("cmap")!.start
-            if valid[offset] == nil { valid[offset] = !face.bestCmap().isEmpty }
-            guard valid[offset]! else { continue }
-            if found[region]?[style] == nil || !name.hasPrefix(".") {
-                found[region, default: [:]][style] = index
+        let manager = FileManager.default
+        let work = manager.temporaryDirectory.appendingPathComponent("pack-\(UUID().uuidString)")
+        self.work = work
+        try manager.createDirectory(at: work, withIntermediateDirectories: true)
+        title = Self.title(url)
+        var chineseFile: URL?
+        var latinFiles: [String: URL] = [:]
+        var isFolder: ObjCBool = false
+        do {
+            guard manager.fileExists(atPath: url.path, isDirectory: &isFolder) else {
+                throw ConvertError("无法读取 \(url.lastPathComponent)")
             }
+            if isFolder.boolValue {
+                // 解压后的文件夹直接读原位置的文件，不复制。
+                let base = url.standardizedFileURL.pathComponents
+                let files = manager.enumerator(
+                    at: url, includingPropertiesForKeys: [.isRegularFileKey])
+                while let file = files?.nextObject() as? URL {
+                    guard
+                        (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile)
+                            == true
+                    else {
+                        continue
+                    }
+                    let parts =
+                        [base.last ?? ""]
+                        + file.standardizedFileURL.pathComponents.dropFirst(base.count)
+                    switch Self.classify(parts) {
+                    case .chinese:
+                        guard chineseFile == nil else {
+                            throw ConvertError("文件夹中有多个 PingFang.ttc，请单独选择其中一套")
+                        }
+                        chineseFile = file
+                    case .latin(let name):
+                        guard latinFiles[name] == nil else {
+                            throw ConvertError("文件夹中存在多个 iOS 14 的 \(name)，请单独选择其中一套")
+                        }
+                        latinFiles[name] = file
+                    case nil:
+                        break
+                    }
+                }
+            } else if url.pathExtension.lowercased() == "ttc" {
+                chineseFile = url
+            } else {
+                let folder = work.appendingPathComponent("latin")
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Archive.extract(url) { parts in
+                    switch Self.classify(parts) {
+                    case .chinese:
+                        guard chineseFile == nil else {
+                            throw ConvertError("压缩包中有多个 PingFang.ttc，请解压后单独选择")
+                        }
+                        chineseFile = work.appendingPathComponent("source.ttc")
+                        return chineseFile
+                    case .latin(let name):
+                        guard latinFiles[name] == nil else {
+                            throw ConvertError("包中存在多个 iOS 14 的 \(name)，请按套解压后选择")
+                        }
+                        latinFiles[name] = folder.appendingPathComponent(name)
+                        return latinFiles[name]
+                    case nil:
+                        return nil
+                    }
+                }
+            }
+            guard chineseFile != nil || !latinFiles.isEmpty else {
+                throw ConvertError("没有找到旧版 PingFang.ttc 或 iOS14 数英字体")
+            }
+            chinese = try chineseFile.map(Chinese.init)
+            latin = latinFiles
+        } catch {
+            try? manager.removeItem(at: work)
+            throw error
         }
-        if file.blob.overrun { throw ConvertError("字体文件已损坏，或不是受支持的格式") }
-        guard !found.isEmpty else { throw ConvertError("未找到带字符映射的旧版 TrueType PingFang 子字体") }
-        available = found
     }
 
-    /// 缺少目标条目时指向原包里最接近的字重，不改动任何字形。
-    func resolve(_ region: String, _ weight: String) -> Int {
-        let order = region == "SC" ? Self.regions : [region, "TC", "HK", "SC", "MO"]
-        let choices = order.lazy.compactMap { self.available[$0] }.first!
-        let position = Self.weights.firstIndex(of: weight == "default" ? "regular" : weight)!
-        let closest = choices.keys.min { a, b in
-            let first = Self.weights.firstIndex(of: a)!
-            let second = Self.weights.firstIndex(of: b)!
-            return (abs(first - position), first) < (abs(second - position), second)
-        }!
-        return choices[closest]!
+    deinit { try? FileManager.default.removeItem(at: work) }
+
+    private enum Kind {
+        case chinese
+        case latin(String)
     }
 
-    /// 原包里实际存在的简体字重，用于预览。
-    public var previewWeights: [String] {
-        let region = Self.regions.first { available[$0] != nil }!
-        return Self.weights.filter { available[region]![$0] != nil }
+    /// 只认 PingFang.ttc 和 iOS14 目录下明确列出的数英文件，忽略其他路径。
+    private static func classify(_ parts: [String]) -> Kind? {
+        guard let leaf = parts.last, !parts.contains("__MACOSX") else { return nil }
+        if leaf.lowercased() == "pingfang.ttc" { return .chinese }
+        if parts.count >= 3, parts[parts.count - 3].lowercased() == "ios14",
+            Latin.destinations[leaf] != nil
+        {
+            return .latin(leaf)
+        }
+        return nil
     }
 
-    /// 用原包里某个简体字重生成系统字体，供界面显示样张。直接读映射的文件，不另占内存。
+    /// 用字体包自身的名称命名结果，跳过包内固定的目录层级。
+    private static func title(_ url: URL) -> String {
+        var isFolder: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
+        var name =
+            isFolder.boolValue
+            ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        if ["pingfang", "ios14"].contains(name.lowercased()) {
+            var parent = url.deletingLastPathComponent()
+            while ["LanguageSupport", "中文", "英文"].contains(parent.lastPathComponent) {
+                parent = parent.deletingLastPathComponent()
+            }
+            name = parent.lastPathComponent
+        }
+        return ["", ".", "..", "/"].contains(name) ? "PingFang" : name
+    }
+
+    /// 原包里实际存在的简体字重，用于预览。没有中文时为空。
+    public var previewWeights: [String] { chinese?.previewWeights ?? [] }
+
+    /// 用原包里某个简体字重生成系统字体，供界面显示样张。
     public func previewFont(_ weight: String, size: CGFloat) -> CTFont? {
-        let index = resolve("SC", weight)
-        if descriptors == nil {
-            descriptors =
-                CTFontManagerCreateFontDescriptorsFromData(file.blob.storage as CFData)
-                as? [CTFontDescriptor] ?? []
-        }
-        if descriptors!.count == file.faces.count {
-            return CTFontCreateWithFontDescriptor(descriptors![index], size, nil)
-        }
-        guard let provider = CGDataProvider(data: Collection.single(file.faces[index]) as CFData),
-            let font = CGFont(provider)
+        chinese?.previewFont(weight, size: size)
+    }
+
+    /// 原包的数英主字体，只有数英的字体包用它显示样张。
+    public func latinPreviewFont(size: CGFloat) -> CTFont? {
+        guard let url = latin["SFUI.ttf"],
+            let fonts = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL)
+                as? [CTFontDescriptor],
+            let font = fonts.first
         else { return nil }
-        return CTFontCreateWithGraphicsFont(font, size, nil, nil)
-    }
-    private var descriptors: [CTFontDescriptor]?
-
-    /// 转换并检查，全部通过后才把文件放到 output。
-    public func convert(to output: URL, progress: @escaping (Double) -> Void = { _ in }) throws
-        -> ConversionReport
-    {
-        var plan: [(family: String, region: String, style: String, index: Int)] = []
-        for (family, count) in Self.families {
-            for region in Self.regions {
-                for style in Self.styles.prefix(count) {
-                    plan.append((family, region, style, resolve(region, style.lowercased())))
-                }
-            }
-        }
-        progress(0.1)
-        let entries = plan.map { item in
-            let face = file.faces[item.index]
-            return (
-                face: face,
-                names: Names.build(
-                    face.table("name") ?? Blob(Data()).view, family: item.family,
-                    region: item.region, style: item.style)
-            )
-        }
-        if file.blob.overrun { throw ConvertError("字体文件已损坏，或不是受支持的格式") }
-        let draft = output.deletingLastPathComponent().appendingPathComponent(
-            ".convert-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: draft) }
-        try Collection.write(source: file.blob, entries: entries, to: draft)
-        progress(0.6)
-        try verify(draft, plan) { progress(0.6 + 0.4 * $0) }
-        try? FileManager.default.removeItem(at: output)
-        try FileManager.default.moveItem(at: draft, to: output)
-        progress(1)
-        return ConversionReport(sources: Set(plan.map(\.index)).count, entries: plan.count)
+        return CTFontCreateWithFontDescriptor(font, size, nil)
     }
 
-    /// 重新读取写出的文件：名称正确，受保护的表与原字体逐字节相同，系统的字体引擎读得出每个字形。
-    private func verify(
-        _ url: URL, _ plan: [(family: String, region: String, style: String, index: Int)],
-        _ progress: (Double) -> Void
-    ) throws {
-        let result = try FontFile(url)
-        guard result.faces.count == plan.count else { throw ConvertError("条目数校验失败") }
-        var compared = Set<[Int]>()
-        var rendered = Set<Int>()
-        for (position, item) in plan.enumerated() {
-            let face = result.faces[position]
-            let source = file.faces[item.index]
-            let expected =
-                "\(item.family.replacingOccurrences(of: " ", with: ""))\(item.region)-\(item.style)"
-            guard face.postScriptName == expected else {
-                throw ConvertError("字体名称校验失败 \(expected)")
+    /// 中文和数英先写到临时目录，全套通过检查后再发布。重名时自动编号，不覆盖已有的结果。
+    public func convert(
+        mode: Mode, into destination: URL, log: (String) -> Void = { _ in },
+        progress: (Double) -> Void = { _ in }
+    ) throws -> ConversionResult {
+        let manager = FileManager.default
+        let temp = destination.appendingPathComponent(".convert-\(UUID().uuidString)")
+        let ready = temp.appendingPathComponent("ready")
+        try manager.createDirectory(at: ready, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: temp) }
+
+        let source = mode == .english ? nil : chinese
+        let share = source == nil ? 1 : 0.4
+        var count = 0
+        if mode != .chinese {
+            count = try Latin.convert(latin, to: ready, log: log) { progress($0 * share) }
+            if count == 0 {
+                if mode == .english { throw ConvertError("没有找到 iOS14 目录下的配套数英字体，请选择原始压缩包") }
+                log("未找到 iOS 14 数英套件，仅处理中文")
             }
-            for name in Self.protected {
-                guard let a = source.table(name), let b = face.table(name) else {
-                    throw ConvertError("\(expected) 缺少 \(name)")
-                }
-                guard compared.insert([a.start, b.start]).inserted else { continue }
-                guard a.count == b.count,
-                    memcmp(a.buffer.baseAddress, b.buffer.baseAddress, a.count) == 0
-                else {
-                    throw ConvertError("\(expected) 的 \(name) 与源文件不一致")
-                }
-            }
-            if rendered.insert(item.index).inserted {
-                let data = Collection.single(face) as CFData
-                guard let provider = CGDataProvider(data: data), let font = CGFont(provider),
-                    font.numberOfGlyphs == source.table("maxp")!.u16(4)
-                else { throw ConvertError("\(expected) 字形数校验失败") }
-            }
-            progress(Double(position + 1) / Double(plan.count))
         }
-        if result.blob.overrun { throw ConvertError("转换结果校验失败") }
+        var entries = 0
+        if let source {
+            let start = count > 0 ? share : 0
+            let folder = ready.appendingPathComponent("LanguageSupport")
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            let report = try source.convert(to: folder.appendingPathComponent("PingFangUI.ttc")) {
+                progress(start + $0 * (1 - start))
+            }
+            log("识别出 \(report.sources) 个源条目，已封装中文集合")
+            log("中文完成，已核对 \(report.entries) 个条目的原始字形和字符映射")
+            entries = report.entries
+        } else if mode == .chinese || count == 0 {
+            throw ConvertError("没有找到旧版 PingFang.ttc")
+        } else if mode == .both {
+            log("没有找到旧版 PingFang.ttc，仅处理数英")
+        }
+        for number in 1..<10000 {
+            let output = destination.appendingPathComponent(
+                number == 1 ? title : "\(title) (\(number))")
+            if manager.fileExists(atPath: output.path) { continue }
+            do {
+                try manager.moveItem(at: ready, to: output)
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            }
+            log("已保存　\(output.lastPathComponent)")
+            return ConversionResult(folder: output, chineseEntries: entries, latinFiles: count)
+        }
+        throw ConvertError("同名文件夹过多")
     }
 }
